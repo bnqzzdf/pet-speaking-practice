@@ -1,0 +1,59 @@
+const messages: Record<string, string> = {
+  PROVIDER_DISABLED: "API 练习尚未启用，请检查 API 设置。",
+  PROVIDER_KEY_REQUIRED: "尚未配置所选服务的密钥。",
+  INVALID_PROVIDER_SETTINGS: "设置格式不正确，请检查模型名称和密钥。",
+  INVALID_API_KEY: "密钥格式不正确，请重新粘贴完整密钥。",
+  PROVIDER_AUTH_FAILED:
+    "密钥或访问权限未通过验证，请检查账号、模型权限和密钥。",
+  PROVIDER_RATE_LIMIT: "服务暂时限流或额度不足，请检查账号后再试。",
+  PROVIDER_HTTP_ERROR: "服务返回错误，请检查模型名称与账号状态后再试。",
+  PROVIDER_UNAVAILABLE: "服务连接中断或超时，请稍后重试。",
+  PROVIDER_INCOMPLETE: "服务没有返回完整回应，本次结果未采用。",
+  PROVIDER_REFUSED: "服务拒绝了本次请求，练习进度已保留。",
+  PROVIDER_REFUSED_OR_INCOMPLETE: "服务未能返回完整的可用回应。",
+  PROVIDER_EMPTY_OUTPUT: "服务返回了空内容，本次结果未采用。",
+  PROVIDER_INVALID_OUTPUT: "服务回应格式不符合要求，本次结果未采用。",
+  PROVIDER_INPUT_TOO_LARGE: "本次内容过长，请缩短回答后再试。",
+  PROVIDER_OUTPUT_TOO_LARGE: "服务返回内容过长，本次结果未采用。",
+  PROVIDER_CONFIGURATION_CHANGED:
+    "API 设置已变更，本次迟到结果未采用，请重试。",
+  PARTNER_CONTENT_REJECTED:
+    "搭档回应未通过校验，已保留当前练习。可以暂停或结束讨论。",
+  PARTNER_RETRY_UNAVAILABLE: "当前回应已无法重试，可以暂停或结束讨论。",
+  PARTNER_FAILED: "搭档暂时未能回应，请稍后重试。",
+  TRANSCRIPTION_IN_PROGRESS: "当前录音仍在转写，请稍候再重新连接。",
+  TRANSCRIPTION_RETRY_LIMIT:
+    "这段录音已达到两次转写上限。录音仍在本机，可暂停后重新作答。",
+  TRANSCRIPTION_SIZE_LIMIT: "录音超过转写大小限制，请暂停后录制较短的回答。",
+  TRANSCRIPT_REQUIRED: "还没有可用的录音转写，请重新提交回答。",
+  TRANSCRIPT_EMPTY_OR_TOO_LARGE:
+    "没有得到有效转写，请先回听录音，再重试或重新作答。",
+  OPENAI_TRANSCRIPTION_REQUIRED:
+    "请在 API 设置中启用 OpenAI 录音转写并配置密钥。",
+  ADULT_DATA_CONFIRMATION_REQUIRED: "当前 API 录音模式仅开放成人测试。",
+  GEMINI_PET_USE_NOT_VERIFIED: "Gemini 暂仅开放连接测试，请使用其他服务练习。",
+  KEYSTORE_UNLOCK_FAILED: "本机密钥存储无法解密，请检查 Windows 用户账户。",
+  KEYSTORE_WRITE_FAILED: "密钥加密保存失败，未改用明文存储。请重试。",
+  ENV_KEY_CANNOT_BE_CLEARED:
+    "该密钥来自环境变量，请在启动服务的环境中移除并重启。",
+  NO_REAL_TRANSCRIPT_EVIDENCE:
+    "尚无可用于反馈的真实录音转写。文字演示和已排除回答不参与评价。",
+  UNSUPPORTED_EVIDENCE: "反馈引用未通过核对，本次结果未采用。",
+  FEEDBACK_IN_PROGRESS: "反馈正在生成，请稍后查看。",
+  FEEDBACK_RETRY_LIMIT: "当前回答已达到两次反馈生成上限，已有记录已保留。",
+  FEEDBACK_EVIDENCE_CHANGED: "回答记录已变更，请根据更新后的记录重新生成反馈。",
+  FINISH_PRACTICE_FIRST: "请先结束本次练习，再生成反馈。",
+  DEMO_HAS_NO_ASSESSMENT: "本机演示模式不生成 AI 反馈。",
+  STALE_EPOCH: "练习进度已更新，本次旧操作未采用。",
+  REVISION_CONFLICT: "练习进度已更新，请重新连接后继续。",
+  DEVICE_TAKEN_OVER: "练习已在另一页面继续，请先接管后操作。",
+  INTERNAL_ERROR: "本地服务暂时出错，请重新连接。",
+};
+
+export function errorMessage(code: unknown) {
+  if (typeof code !== "string") return "请求未完成，请重新连接后再试。";
+  return (
+    messages[code] ??
+    (/^[A-Z_]+$/.test(code) ? "当前操作未完成，请重新连接后再试。" : code)
+  );
+}

@@ -1,0 +1,294 @@
+import {
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  renameSync,
+} from "node:fs";
+import { spawnSync } from "node:child_process";
+import { z } from "zod";
+import type {
+  ProviderId,
+  ProviderSettings,
+  ProviderSettingsUpdate,
+  LockedProvider,
+} from "../../packages/api-contracts/providers.ts";
+import {
+  ProviderError,
+  testProvider,
+  type Fetcher,
+} from "../../packages/ai-adapters/providers.ts";
+
+const ids = ["openai", "deepseek", "gemini"] as const;
+const model = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .regex(/^[a-zA-Z0-9._-]+$/);
+const updateSchema = z
+  .object({
+    selectedProvider: z.enum(ids).optional(),
+    enabled: z.boolean().optional(),
+    adultOrSyntheticOnly: z.boolean().optional(),
+    models: z
+      .object({
+        openai: model.optional(),
+        deepseek: model.optional(),
+        gemini: model.optional(),
+      })
+      .strict()
+      .optional(),
+    keys: z
+      .object({
+        openai: z.string().max(4096).optional(),
+        deepseek: z.string().max(4096).optional(),
+        gemini: z.string().max(4096).optional(),
+      })
+      .strict()
+      .optional(),
+    clearKeys: z.array(z.enum(ids)).max(3).optional(),
+    transcription: z
+      .object({ enabled: z.boolean().optional(), model: model.optional() })
+      .strict()
+      .optional(),
+  })
+  .strict();
+type Saved = {
+  selectedProvider: ProviderId;
+  enabled: boolean;
+  adultOrSyntheticOnly: boolean;
+  models: Record<ProviderId, string>;
+  transcription: { enabled: boolean; model: string };
+  configVersion: number;
+};
+export class ProviderSettingsStore {
+  private settings: Saved = {
+    selectedProvider: "openai",
+    enabled: false,
+    adultOrSyntheticOnly: false,
+    models: {
+      openai: "gpt-6-luna",
+      deepseek: "deepseek-flash",
+      gemini: "gemini-3.8-flash",
+    },
+    transcription: { enabled: false, model: "gpt-transcribe" },
+    configVersion: 1,
+  };
+  private keys: Partial<Record<ProviderId, string>> = {};
+  readonly storage: "dpapi" | "memory";
+  private generation = 1;
+  constructor(
+    private directory = ".local",
+    private env: NodeJS.ProcessEnv = process.env,
+    private persistent = true,
+  ) {
+    this.storage =
+      process.platform === "win32" && persistent ? "dpapi" : "memory";
+    if (!persistent) return;
+    mkdirSync(directory, { recursive: true });
+    const configPath = `${directory}/provider-settings.json`;
+    if (existsSync(configPath)) {
+      const parsed = JSON.parse(readFileSync(configPath, "utf8"));
+      const clean = updateSchema.parse(parsed.settings);
+      const { keys: _keys, clearKeys: _clearKeys, ...safe } = clean;
+      this.settings = {
+        ...this.settings,
+        ...safe,
+        models: { ...this.settings.models, ...clean.models },
+        transcription: {
+          ...this.settings.transcription,
+          ...clean.transcription,
+        },
+        configVersion: Number.isInteger(parsed.configVersion)
+          ? parsed.configVersion
+          : 1,
+      };
+    }
+    if (
+      this.storage === "dpapi" &&
+      existsSync(`${directory}/provider-keys.dpapi`)
+    ) {
+      try {
+        this.keys = z
+          .object({
+            openai: z.string().max(4096).optional(),
+            deepseek: z.string().max(4096).optional(),
+            gemini: z.string().max(4096).optional(),
+          })
+          .strict()
+          .parse(
+            JSON.parse(
+              this.dpapi(
+                "unprotect",
+                readFileSync(`${directory}/provider-keys.dpapi`, "utf8"),
+              ),
+            ),
+          );
+      } catch {
+        throw new ProviderError("KEYSTORE_UNLOCK_FAILED");
+      }
+    }
+  }
+  private dpapi(operation: "protect" | "unprotect", input: string) {
+    const script =
+      operation === "protect"
+        ? "$s=[Console]::In.ReadToEnd(); $b=[Text.Encoding]::UTF8.GetBytes($s); [Console]::Out.Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))"
+        : "$s=[Console]::In.ReadToEnd(); $b=[Convert]::FromBase64String($s); [Console]::Out.Write([Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))";
+    const result = spawnSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Add-Type -AssemblyName System.Security; " + script,
+      ],
+      {
+        input,
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 10_000,
+        maxBuffer: 100_000,
+      },
+    );
+    if (result.status !== 0 || result.error)
+      throw new ProviderError("KEYSTORE_WRITE_FAILED");
+    return result.stdout;
+  }
+  private envKey(id: ProviderId) {
+    return (
+      this.env[
+        id === "gemini"
+          ? "GEMINI_API_KEY"
+          : id === "deepseek"
+            ? "DEEPSEEK_API_KEY"
+            : "OPENAI_API_KEY"
+      ]?.trim() || ""
+    );
+  }
+  private key(id: ProviderId) {
+    return this.envKey(id) || this.keys[id] || "";
+  }
+  view(): ProviderSettings {
+    return {
+      ...structuredClone(this.settings),
+      hasKey: Object.fromEntries(
+        ids.map((id) => [id, !!this.key(id)]),
+      ) as ProviderSettings["hasKey"],
+      keySource: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          this.envKey(id) ? "env" : this.keys[id] ? this.storage : "none",
+        ]),
+      ) as ProviderSettings["keySource"],
+      storage: this.storage,
+      transcription: {
+        ...this.settings.transcription,
+        hasKey: !!this.key("openai"),
+      },
+      geminiPracticeAllowed: false,
+    };
+  }
+  update(input: ProviderSettingsUpdate) {
+    let patch: ProviderSettingsUpdate;
+    try {
+      patch = updateSchema.parse(input);
+    } catch {
+      throw new ProviderError("INVALID_PROVIDER_SETTINGS");
+    }
+    if (patch.clearKeys?.some((id) => !!this.envKey(id)))
+      throw new ProviderError("ENV_KEY_CANNOT_BE_CLEARED");
+    const nextKeys = { ...this.keys };
+    for (const id of patch.clearKeys ?? []) delete nextKeys[id];
+    for (const id of ids) {
+      const value = patch.keys?.[id]?.trim();
+      if (value) {
+        if (/[\r\n]/.test(value)) throw new ProviderError("INVALID_API_KEY");
+        nextKeys[id] = value;
+      }
+    }
+    const { keys: _keys, clearKeys: _clear, ...plain } = patch;
+    const next: Saved = {
+      ...this.settings,
+      ...plain,
+      models: { ...this.settings.models, ...patch.models },
+      transcription: { ...this.settings.transcription, ...patch.transcription },
+      configVersion: this.settings.configVersion + 1,
+    };
+    if (this.persistent) {
+      if (this.storage === "dpapi") {
+        const encrypted = this.dpapi("protect", JSON.stringify(nextKeys));
+        writeFileSync(`${this.directory}/provider-keys.dpapi.tmp`, encrypted);
+        renameSync(
+          `${this.directory}/provider-keys.dpapi.tmp`,
+          `${this.directory}/provider-keys.dpapi`,
+        );
+      }
+      const { configVersion, ...settings } = next;
+      writeFileSync(
+        `${this.directory}/provider-settings.json.tmp`,
+        JSON.stringify({ settings, configVersion }),
+      );
+      renameSync(
+        `${this.directory}/provider-settings.json.tmp`,
+        `${this.directory}/provider-settings.json`,
+      );
+    }
+    this.keys = nextKeys;
+    this.settings = next;
+    this.generation++;
+    return this.view();
+  }
+  lock(synthetic: boolean, adultConfirmed: boolean): LockedProvider {
+    this.assertEnabled();
+    const id = this.settings.selectedProvider;
+    if (id === "gemini") throw new ProviderError("GEMINI_PET_USE_NOT_VERIFIED");
+    if (!synthetic && !adultConfirmed)
+      throw new ProviderError("ADULT_DATA_CONFIRMATION_REQUIRED");
+    if (!this.key(id)) throw new ProviderError("PROVIDER_KEY_REQUIRED");
+    if (
+      !synthetic &&
+      (!this.settings.transcription.enabled || !this.key("openai"))
+    )
+      throw new ProviderError("OPENAI_TRANSCRIPTION_REQUIRED");
+    return {
+      mode: "api",
+      id,
+      model: this.settings.models[id],
+      transcriptionModel: this.settings.transcription.model,
+      configVersion: this.settings.configVersion,
+      dataScope: synthetic ? "synthetic" : "adult",
+    };
+  }
+  private assertEnabled() {
+    if (!this.settings.enabled || !this.settings.adultOrSyntheticOnly)
+      throw new ProviderError("PROVIDER_DISABLED");
+  }
+  config(locked: LockedProvider) {
+    this.assertEnabled();
+    if (locked.id === "gemini")
+      throw new ProviderError("GEMINI_PET_USE_NOT_VERIFIED");
+    const key = this.key(locked.id);
+    if (!key) throw new ProviderError("PROVIDER_KEY_REQUIRED");
+    return { id: locked.id, model: locked.model, key };
+  }
+  transcriptionKey(locked: LockedProvider) {
+    this.config(locked);
+    if (!this.settings.transcription.enabled || !this.key("openai"))
+      throw new ProviderError("OPENAI_TRANSCRIPTION_REQUIRED");
+    return this.key("openai");
+  }
+  stamp() {
+    return this.generation;
+  }
+  assertStamp(stamp: number) {
+    if (stamp !== this.generation)
+      throw new ProviderError("PROVIDER_CONFIGURATION_CHANGED");
+  }
+  async test(id: ProviderId, fetcher?: Fetcher) {
+    if (!ids.includes(id)) throw new ProviderError("INVALID_PROVIDER");
+    const key = this.key(id);
+    if (!key) throw new ProviderError("PROVIDER_KEY_REQUIRED");
+    return testProvider({ id, model: this.settings.models[id], key }, fetcher);
+  }
+}
