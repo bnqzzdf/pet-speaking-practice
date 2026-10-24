@@ -210,15 +210,13 @@ export function ProviderSettingsDialog({
         </div>
         {selected === "gemini" && (
           <p className="settings-note">
-            Gemini
-            可保存密钥并测试连接。其当前条款限制面向未成年人的应用，本练习室暂不开放
-            Gemini 练习。
+            Gemini 已解除练习限制（自用模式）。因官方条款限制未成年人使用，请务必使用已绑卡的付费版 API 密钥（避免数据用于模型训练），并在成人陪同下进行。
             <a
               href="https://ai.google.dev/gemini-api/terms"
               target="_blank"
               rel="noreferrer"
             >
-              查看条款
+              官方条款
             </a>
           </p>
         )}

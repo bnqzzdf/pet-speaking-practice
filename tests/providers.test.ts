@@ -215,7 +215,7 @@ test("settings never expose keys, blank preserves, env cannot be falsely cleared
   assert.throws(() => p.lock(false, false), /ADULT_DATA_CONFIRMATION_REQUIRED/);
   assert.equal(p.lock(false, true).dataScope, "adult");
   p.update({ selectedProvider: "gemini", keys: { gemini: "g" } });
-  assert.throws(() => p.lock(true, false), /GEMINI_PET_USE_NOT_VERIFIED/);
+  assert.equal(p.lock(true, false).id, "gemini");
   p.update({ selectedProvider: "deepseek", clearKeys: ["openai"] });
   assert.throws(() => p.lock(false, true), /OPENAI_TRANSCRIPTION_REQUIRED/);
   assert.equal(p.lock(true, false).id, "deepseek");

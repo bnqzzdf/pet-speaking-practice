@@ -10,7 +10,7 @@ export interface ProviderSettings {
   storage: "dpapi" | "memory";
   transcription: { enabled: boolean; model: string; hasKey: boolean };
   configVersion: number;
-  geminiPracticeAllowed: false;
+  geminiPracticeAllowed: boolean;
 }
 export interface ProviderSettingsUpdate {
   selectedProvider?: ProviderId;

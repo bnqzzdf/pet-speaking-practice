@@ -866,10 +866,6 @@ function App() {
                 {!providerSettings?.enabled ||
                 !providerSettings.adultOrSyntheticOnly ? (
                   <p>请先在 API 设置中启用成人或虚构数据测试。</p>
-                ) : providerSettings.selectedProvider === "gemini" ? (
-                  <p>
-                    Gemini 暂仅支持连接测试，请切换 OpenAI 或 DeepSeek 练习。
-                  </p>
                 ) : !providerSettings.hasKey[
                     providerSettings.selectedProvider
                   ] ? (
@@ -922,7 +918,6 @@ function App() {
                 (providerMode === "api" &&
                   (!providerSettings?.enabled ||
                     !providerSettings.adultOrSyntheticOnly ||
-                    providerSettings.selectedProvider === "gemini" ||
                     !providerSettings.hasKey[
                       providerSettings.selectedProvider
                     ] ||

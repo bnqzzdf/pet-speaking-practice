@@ -186,7 +186,7 @@ export class ProviderSettingsStore {
         ...this.settings.transcription,
         hasKey: !!this.key("openai"),
       },
-      geminiPracticeAllowed: false,
+      geminiPracticeAllowed: true,
     };
   }
   update(input: ProviderSettingsUpdate) {
@@ -242,7 +242,6 @@ export class ProviderSettingsStore {
   lock(synthetic: boolean, adultConfirmed: boolean): LockedProvider {
     this.assertEnabled();
     const id = this.settings.selectedProvider;
-    if (id === "gemini") throw new ProviderError("GEMINI_PET_USE_NOT_VERIFIED");
     if (!synthetic && !adultConfirmed)
       throw new ProviderError("ADULT_DATA_CONFIRMATION_REQUIRED");
     if (!this.key(id)) throw new ProviderError("PROVIDER_KEY_REQUIRED");
@@ -266,8 +265,6 @@ export class ProviderSettingsStore {
   }
   config(locked: LockedProvider) {
     this.assertEnabled();
-    if (locked.id === "gemini")
-      throw new ProviderError("GEMINI_PET_USE_NOT_VERIFIED");
     const key = this.key(locked.id);
     if (!key) throw new ProviderError("PROVIDER_KEY_REQUIRED");
     return { id: locked.id, model: locked.model, key };
