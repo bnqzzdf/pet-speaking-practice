@@ -15,6 +15,11 @@ import {
   type SetPack,
 } from "../../packages/exam-core/index.ts";
 import { validatePartner } from "../../packages/ai-adapters/index.ts";
+import { ConversationStore } from "./conversation.ts";
+import {
+  transcribeGemini,
+  pcmWav,
+} from "../../packages/ai-adapters/gemini-audio.ts";
 import { ProviderSettingsStore } from "./provider-settings.ts";
 import {
   ProviderError,
@@ -33,6 +38,7 @@ export class Service {
   db: DatabaseSync;
   packs: SetPack[];
   providers: ProviderSettingsStore;
+  conversations: ConversationStore;
   private processing = new Set<string>();
   private feedbackBusy = new Set<string>();
   constructor(
@@ -53,12 +59,39 @@ export class Service {
  CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,session TEXT,epoch INTEGER,status TEXT,attempt INTEGER DEFAULT 0,lease INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS job_errors(id TEXT PRIMARY KEY,error TEXT,retryable INTEGER);
  CREATE TABLE IF NOT EXISTS transcripts(recording TEXT PRIMARY KEY,text TEXT,model TEXT);
+ CREATE TABLE IF NOT EXISTS live_transcriptions(id TEXT PRIMARY KEY,session TEXT,recording TEXT,status TEXT);
  CREATE TABLE IF NOT EXISTS feedback(session TEXT PRIMARY KEY,version INTEGER,evidence TEXT,result TEXT);
  CREATE TABLE IF NOT EXISTS provider_attempts(id TEXT PRIMARY KEY,session TEXT,n INTEGER);
  `);
+    const sessionColumns = new Set(
+      (
+        this.db.prepare("PRAGMA table_info(sessions)").all() as {
+          name: string;
+        }[]
+      ).map((row) => row.name),
+    );
+    for (const name of ["created_at", "updated_at"])
+      if (!sessionColumns.has(name))
+        this.db.exec(`ALTER TABLE sessions ADD COLUMN ${name} INTEGER`);
+    const transcriptColumns = new Set(
+      (
+        this.db.prepare("PRAGMA table_info(transcripts)").all() as {
+          name: string;
+        }[]
+      ).map((x) => x.name),
+    );
+    for (const name of ["provider", "source", "mode"])
+      if (!transcriptColumns.has(name))
+        this.db.exec(`ALTER TABLE transcripts ADD COLUMN ${name} TEXT`);
+    this.conversations = new ConversationStore(
+      this.db,
+      this.providers,
+      fetcher,
+    );
     this.packs = JSON.parse(
       readFileSync("content/private/pack.json", "utf8"),
     ).sets;
+    this.recoverLiveSessions();
   }
   transaction<T>(f: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
@@ -103,6 +136,7 @@ export class Service {
     side: "A" | "B",
     syntheticMode = false,
     providerSetup: ProviderSessionSetup = {},
+    part2Seconds?: number,
   ) {
     const pack = this.packs.find((p) => p.id === setId);
     if (
@@ -110,13 +144,15 @@ export class Service {
       !deviceId ||
       !["full", "single"].includes(mode) ||
       ![1, 2, 3, 4].includes(part) ||
-      !["A", "B"].includes(side)
+      !["A", "B"].includes(side) ||
+      (part2Seconds !== undefined && ![60, 120, 180].includes(part2Seconds))
     )
       throw new DomainError("INVALID_SETUP");
     const id = randomUUID(),
       token = randomUUID() + randomUUID(),
       s = createSession(id, pack, deviceId, mode, part, side);
     s.syntheticMode = syntheticMode;
+    s.part2Seconds = part2Seconds ?? (mode === "single" ? 180 : 60);
     if (providerSetup.providerMode === "api")
       s.providerConfig = this.providers.lock(
         syntheticMode,
@@ -128,8 +164,11 @@ export class Service {
     )
       throw new DomainError("INVALID_PROVIDER_MODE");
     this.db
-      .prepare("INSERT INTO sessions(id,token,state) VALUES(?,?,?)")
-      .run(id, digest(token), JSON.stringify(s));
+      .prepare(
+        "INSERT INTO sessions(id,token,state,created_at,updated_at) VALUES(?,?,?,?,?)",
+      )
+      .run(id, digest(token), JSON.stringify(s), Date.now(), Date.now());
+    this.conversations.sync(s, pack);
     return { token, state: this.view(s) };
   }
   view(s: Session) {
@@ -146,10 +185,12 @@ export class Service {
           "PARTNER_PENDING",
           "PARTNER_PLAYING",
           "PART_END_CONFIRM",
+          "LIVE_DISCUSSION",
         ].includes(s.phase) && c.card;
     return {
       ...s,
       turns: s.turns.map((t) => ({ ...t })),
+      messages: this.conversations.list(s.id),
       current: {
         questionId: c.questionId,
         text: ["WAIT_IMAGE", "WAIT_READY"].includes(s.phase) ? "" : c.text,
@@ -170,8 +211,11 @@ export class Service {
   }
   save(s: Session) {
     this.db
-      .prepare("UPDATE sessions SET state=? WHERE id=? AND deleted=0")
-      .run(JSON.stringify(s), s.id);
+      .prepare(
+        "UPDATE sessions SET state=?,updated_at=? WHERE id=? AND deleted=0",
+      )
+      .run(JSON.stringify(s), Date.now(), s.id);
+    this.conversations.sync(s, this.pack(s));
   }
   event(id: string, e: Event, internal = false, requestHash?: string) {
     return this.transaction(() => {
@@ -191,6 +235,7 @@ export class Service {
       )
         return { state: this.view(s), duplicate: false };
       const n = reduce(s, e, this.pack(s), internal);
+      this.conversations.playback(s, e.type, e.payload);
       this.save(n);
       if (n.phase === "PARTNER_PENDING")
         this.db
@@ -333,7 +378,10 @@ export class Service {
           !(
             (r.mime.includes("webm") && webm) ||
             (r.mime.includes("mp4") && mp4) ||
-            (r.mime.includes("ogg") && ogg)
+            (r.mime.includes("ogg") && ogg) ||
+            (r.mime === "audio/wav" &&
+              data.subarray(0, 4).toString() === "RIFF" &&
+              data.subarray(8, 12).toString() === "WAVE")
           ) ||
           data.length < 512
         )
@@ -497,7 +545,11 @@ export class Service {
         this.db
           .prepare("INSERT OR REPLACE INTO provider_attempts VALUES(?,?,?)")
           .run(`transcript:${r.id}`, id, attempts + 1);
-        const text = await transcribeAudio(
+        const transcribe =
+          s.providerConfig.transcriptionProvider === "gemini"
+            ? transcribeGemini
+            : transcribeAudio;
+        const text = await transcribe(
           key,
           s.providerConfig.transcriptionModel,
           Buffer.concat(data.map((x) => Buffer.from(x.data))),
@@ -513,8 +565,17 @@ export class Service {
         )
           throw new DomainError("STALE_EPOCH", 409);
         this.db
-          .prepare("INSERT OR REPLACE INTO transcripts VALUES(?,?,?)")
-          .run(r.id, text, s.providerConfig.transcriptionModel);
+          .prepare(
+            "INSERT OR REPLACE INTO transcripts(recording,text,model,provider,source,mode) VALUES(?,?,?,?,?,?)",
+          )
+          .run(
+            r.id,
+            text,
+            s.providerConfig.transcriptionModel,
+            s.providerConfig.transcriptionProvider ?? "openai",
+            "file",
+            "verbatim",
+          );
         texts.push(text);
       }
       this.providers.assertStamp(stamp);
@@ -584,8 +645,8 @@ export class Service {
       epoch: number;
       attempt: number;
     }[];
-    await Promise.all(
-      jobs.map(async (j) => {
+    await Promise.all([
+      ...jobs.map(async (j) => {
         if (this.processing.has(j.id)) return;
         let s: Session;
         try {
@@ -646,6 +707,11 @@ export class Service {
               options: p.p3.options,
               turns,
               previousPartnerText: s.partnerText,
+              conversation: this.conversations
+                .list(s.id)
+                .filter((m) => m.part === 3 && m.status === "completed")
+                .slice(-12)
+                .map(({ role, text }) => ({ role, text })),
             },
             this.fetcher,
           );
@@ -702,7 +768,8 @@ export class Service {
           this.processing.delete(j.id);
         }
       }),
-    );
+      this.runLiveTranscriptions(),
+    ]);
   }
   runDemoJobs() {
     const jobs = this.db
@@ -847,10 +914,245 @@ export class Service {
       this.db.prepare("DELETE FROM feedback WHERE session=?").run(id);
       this.db.prepare("DELETE FROM provider_attempts WHERE session=?").run(id);
       this.db.prepare("DELETE FROM events WHERE session=?").run(id);
+      this.conversations.delete(id);
+      this.db
+        .prepare("DELETE FROM live_transcriptions WHERE session=?")
+        .run(id);
       this.db
         .prepare("UPDATE sessions SET deleted=1,state='{}',token='' WHERE id=?")
         .run(id);
     });
+  }
+  assertLive(id: string, device: string, epoch: number) {
+    const s = this.read(id);
+    if (
+      s.deviceId !== device ||
+      s.epoch !== epoch ||
+      s.phase !== "LIVE_DISCUSSION" ||
+      !s.providerConfig?.voice?.live ||
+      s.syntheticMode
+    )
+      throw new DomainError("STALE_LIVE_SESSION", 409);
+    this.providers.voiceConfig(s.providerConfig);
+    return s;
+  }
+  startLiveTurn(id: string, device: string, epoch: number) {
+    return this.transaction(() => {
+      const s = this.assertLive(id, device, epoch);
+      const turnId = `${id}:live:${randomUUID()}`,
+        recordingId = randomUUID();
+      this.db
+        .prepare(
+          "INSERT INTO recordings(id,session,turn,mime,synthetic) VALUES(?,?,?,?,0)",
+        )
+        .run(recordingId, id, turnId, "audio/pcm");
+      this.conversations.put(id, {
+        id: turnId,
+        role: "candidate",
+        part: 3,
+        questionId: this.pack(s).p3.id,
+        text: "",
+        source: "live-transcript",
+        status: "started",
+        createdAt: Date.now(),
+        playedMs: 0,
+        recordingIds: [recordingId],
+      });
+      return { turnId, recordingId };
+    });
+  }
+  saveLiveChunk(recordingId: string, seq: number, data: Buffer) {
+    const r = this.recording(recordingId);
+    if (
+      r.finalized ||
+      r.mime !== "audio/pcm" ||
+      !Number.isInteger(seq) ||
+      seq < 0 ||
+      seq > 8000 ||
+      !data.length ||
+      data.length > 32000 ||
+      data.length % 2
+    )
+      throw new DomainError("INVALID_LIVE_AUDIO");
+    this.db
+      .prepare("INSERT INTO chunks VALUES(?,?,?,?)")
+      .run(recordingId, seq, digest(data), data);
+  }
+  finishLiveTurn(
+    id: string,
+    turnId: string,
+    recordingId: string,
+    interrupted = false,
+  ) {
+    const s = this.read(id),
+      r = this.recording(recordingId);
+    if (r.session !== id || r.turn !== turnId || r.finalized) return;
+    const chunks = this.db
+      .prepare("SELECT data FROM chunks WHERE recording=? ORDER BY seq")
+      .all(recordingId) as { data: Uint8Array }[];
+    const pcm = Buffer.concat(chunks.map((x) => Buffer.from(x.data)));
+    if (pcm.length < 3200) {
+      this.conversations.patch(id, turnId, { status: "failed" });
+      this.db
+        .prepare("UPDATE recordings SET count=-1 WHERE id=?")
+        .run(recordingId);
+      return;
+    }
+    const wav = pcmWav(pcm, 16000);
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM chunks WHERE recording=?").run(recordingId);
+      this.db
+        .prepare("INSERT INTO chunks VALUES(?,?,?,?)")
+        .run(recordingId, 0, digest(wav), wav);
+      // This is our own validated PCM, so duration and WAV format are exact.
+      this.db
+        .prepare(
+          "UPDATE recordings SET mime='audio/wav',finalized=1,count=1,duration=? WHERE id=?",
+        )
+        .run(Math.round(pcm.length / 32), recordingId);
+      const m = this.conversations.get(id, turnId)!;
+      s.turns.push({
+        id: turnId,
+        questionId: this.pack(s).p3.id,
+        part: 3,
+        status: "answered",
+        recordingIds: [recordingId],
+        text: m.text,
+        synthetic: false,
+        excluded: interrupted,
+        followup: false,
+      });
+      s.revision++;
+      this.conversations.patch(id, turnId, {
+        status: interrupted ? "interrupted" : "completed",
+        transcription: "pending",
+      });
+      this.db
+        .prepare(
+          "INSERT OR IGNORE INTO live_transcriptions VALUES(?,?,?,'pending')",
+        )
+        .run(turnId, id, recordingId);
+      this.save(s);
+    });
+  }
+  liveTranscript(id: string, turnId: string, text: string) {
+    if (text.length > 12000) throw new DomainError("TRANSCRIPT_TOO_LARGE");
+    const s = this.read(id),
+      t = s.turns.find((x) => x.id === turnId);
+    if (this.conversations.get(id, turnId)?.source === "transcript") return;
+    this.conversations.patch(id, turnId, { text });
+    const message = this.conversations.get(id, turnId);
+    for (const recording of message?.recordingIds ?? [])
+      this.db
+        .prepare(
+          "INSERT OR REPLACE INTO transcripts(recording,text,model,provider,source,mode) VALUES(?,?,?,?,?,?)",
+        )
+        .run(
+          recording,
+          text,
+          s.providerConfig?.voice?.liveModel ?? "gemini-live",
+          "gemini",
+          "live",
+          "live-transcript",
+        );
+    if (t) {
+      t.text = text;
+      s.revision++;
+      this.save(s);
+    }
+  }
+  async runLiveTranscriptions() {
+    const jobs = this.db
+      .prepare("SELECT * FROM live_transcriptions WHERE status='pending'")
+      .all() as { id: string; session: string; recording: string }[];
+    for (const job of jobs) {
+      if (this.processing.has(job.id)) continue;
+      this.processing.add(job.id);
+      try {
+        const s = this.read(job.session),
+          locked = s.providerConfig!,
+          stamp = this.providers.stamp();
+        const key = this.providers.transcriptionKey(locked);
+        const rows = this.db
+          .prepare("SELECT data FROM chunks WHERE recording=? ORDER BY seq")
+          .all(job.recording) as { data: Uint8Array }[];
+        const transcribe =
+          locked.transcriptionProvider === "gemini"
+            ? transcribeGemini
+            : transcribeAudio;
+        const text = await transcribe(
+          key,
+          locked.transcriptionModel,
+          Buffer.concat(rows.map((r) => Buffer.from(r.data))),
+          "audio/wav",
+          this.fetcher,
+        );
+        this.providers.assertStamp(stamp);
+        // This job only corrects its own saved recording; it never advances a live session.
+        const now = this.read(job.session),
+          turn = now.turns.find((t) => t.id === job.id);
+        if (!turn) throw new DomainError("SESSION_UNAVAILABLE");
+        this.transaction(() => {
+          turn.text = text;
+          now.revision++;
+          this.db
+            .prepare(
+              "INSERT OR REPLACE INTO transcripts(recording,text,model,provider,source,mode) VALUES(?,?,?,?,?,?)",
+            )
+            .run(
+              job.recording,
+              text,
+              locked.transcriptionModel,
+              locked.transcriptionProvider ?? "openai",
+              "file",
+              "verbatim",
+            );
+          this.conversations.patch(now.id, job.id, {
+            text,
+            source: "transcript",
+            transcription: "verified",
+          });
+          this.db
+            .prepare("UPDATE live_transcriptions SET status='done' WHERE id=?")
+            .run(job.id);
+          this.save(now);
+        });
+      } catch {
+        this.db
+          .prepare("UPDATE live_transcriptions SET status='failed' WHERE id=?")
+          .run(job.id);
+        this.conversations.patch(job.session, job.id, {
+          transcription: "failed",
+        });
+      } finally {
+        this.processing.delete(job.id);
+      }
+    }
+  }
+  private recoverLiveSessions() {
+    const rows = this.db
+      .prepare("SELECT id FROM sessions WHERE deleted=0")
+      .all() as { id: string }[];
+    for (const { id } of rows) {
+      const snapshot = this.read(id);
+      if (snapshot.phase !== "LIVE_DISCUSSION") continue;
+      const drafts = this.db
+        .prepare(
+          "SELECT id,turn FROM recordings WHERE session=? AND mime='audio/pcm' AND finalized=0 AND (count IS NULL OR count>=0)",
+        )
+        .all(id) as { id: string; turn: string }[];
+      for (const draft of drafts)
+        this.finishLiveTurn(id, draft.turn, draft.id, true);
+      const s = this.read(id);
+      this.event(id, {
+        eventId: randomUUID(),
+        deviceId: s.deviceId,
+        epoch: s.epoch,
+        revision: s.revision,
+        type: "PAUSE",
+        payload: {},
+      });
+    }
   }
   feedback(id: string): Feedback {
     const s = this.read(id);
@@ -876,6 +1178,8 @@ export class Service {
     const s = this.read(id);
     if (!s.providerConfig) throw new ProviderError("DEMO_HAS_NO_ASSESSMENT");
     if (s.phase !== "FINISHED") throw new DomainError("FINISH_PRACTICE_FIRST");
+    if (this.conversations.list(id).some((m) => m.transcription === "pending"))
+      throw new ProviderError("TRANSCRIPTION_IN_PROGRESS");
     if (this.feedbackBusy.has(id))
       throw new DomainError("FEEDBACK_IN_PROGRESS", 409);
     const evidence = digest(JSON.stringify(s.turns)),
@@ -899,7 +1203,13 @@ export class Service {
       .prepare("SELECT version FROM feedback WHERE session=?")
       .get(id) as { version: number } | undefined;
     try {
-      const result = await generateFeedback(config, s.turns, this.fetcher);
+      const result = await generateFeedback(
+        config,
+        s.turns.filter(
+          (t) => this.conversations.get(id, t.id)?.source !== "live-transcript",
+        ),
+        this.fetcher,
+      );
       this.providers.assertStamp(stamp);
       const now = this.read(id);
       if (

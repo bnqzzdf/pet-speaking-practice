@@ -1,0 +1,371 @@
+/** Local integration test: in-memory DB, synthetic tones, fake Gemini. Never reads account keys. */
+import { chromium, expect } from "@playwright/test";
+import { createServer as viteServer, preview } from "vite";
+import { WebSocket, WebSocketServer } from "ws";
+import { once } from "node:events";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { Service } from "../apps/local-server/service.ts";
+import { ProviderSettingsStore } from "../apps/local-server/provider-settings.ts";
+import { createApp } from "../apps/local-server/http.ts";
+import { attachLive } from "../apps/local-server/live.ts";
+import { pcmWav } from "../packages/ai-adapters/gemini-audio.ts";
+
+mkdirSync("output/gemini-browser", { recursive: true });
+const pcm = Buffer.alloc(16000 * 2 * 6);
+for (let i = 0; i < 16000 * 2; i++)
+  pcm.writeInt16LE(
+    Math.round(Math.sin((i * 2 * Math.PI * 220) / 16000) * 9000),
+    i * 2,
+  );
+const fakeMic = resolve("output/gemini-browser/microphone.wav");
+writeFileSync(fakeMic, pcmWav(pcm, 16000));
+const spoken = pcmWav(pcm.subarray(0, 16000), 16000);
+const settings = new ProviderSettingsStore(".local", {}, false);
+settings.update({
+  enabled: true,
+  adultOrSyntheticOnly: true,
+  keys: { gemini: "browser-test-key" },
+});
+const calls: string[] = [];
+const service: Service = new Service(
+  ":memory:",
+  settings,
+  async (url, init): Promise<Response> => {
+    if (!String(url).startsWith("https://generativelanguage.googleapis.com/"))
+      throw Error("Unexpected external provider");
+    const body = JSON.parse(String(init?.body));
+    calls.push(body.model ?? "text");
+    if (body.response_format)
+      return new Response(
+        JSON.stringify({
+          status: "completed",
+          steps: [
+            {
+              type: "model_output",
+              content: [{ type: "audio", data: spoken.toString("base64") }],
+            },
+          ],
+        }),
+      );
+    if (body.input)
+      return new Response(
+        JSON.stringify({
+          status: "completed",
+          steps: [
+            {
+              type: "model_output",
+              content: [
+                {
+                  type: "text",
+                  text: "I think the park is better because we can play together.",
+                },
+              ],
+            },
+          ],
+        }),
+      );
+    const s = current(),
+      t = s.turns.find((t) => !t.excluded)!;
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    strengths: [
+                      {
+                        turnId: t.id,
+                        quote: "I think the park is better",
+                        observation: "You express a preference.",
+                      },
+                    ],
+                    improvements: [],
+                    nextPracticeTarget: "Give another reason.",
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+  },
+);
+// Keep all four production phases but shorten the private fixture's question count.
+service.packs = service.packs.map((p) => ({
+  ...p,
+  p1: [{ ...p.p1[0], followup: null }],
+  p4: [{ ...p.p4[0], followup: null }],
+}));
+function current() {
+  const r = service.db
+    .prepare(
+      "SELECT id FROM sessions WHERE deleted=0 ORDER BY rowid DESC LIMIT 1",
+    )
+    .get() as { id: string } | undefined;
+  return r ? service.read(r.id) : undefined!;
+}
+const provider = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+await once(provider, "listening");
+const providerPort = (provider.address() as { port: number }).port;
+provider.on("connection", (ws) => {
+  let loadingHistory = false;
+  ws.on("message", (raw) => {
+    const m = JSON.parse(raw.toString());
+    if (m.setup) {
+      loadingHistory = !!m.setup.historyConfig?.initialHistoryInClientContent;
+      ws.send(JSON.stringify({ setupComplete: {} }));
+    }
+    if (loadingHistory && m.clientContent?.turnComplete) {
+      loadingHistory = false;
+      return;
+    }
+    if (m.realtimeInput?.activityStart)
+      ws.send(JSON.stringify({ serverContent: { interrupted: true } }));
+    if (m.realtimeInput?.activityEnd || m.clientContent?.turnComplete) {
+      ws.send(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: "I prefer the park." },
+            outputTranscription: {
+              text: "The park sounds good. We can play games there.",
+            },
+          },
+        }),
+      );
+      const chunk = Buffer.alloc(4800);
+      for (let i = 0; i < 2400; i++)
+        chunk.writeInt16LE(
+          Math.round(Math.sin((i * 2 * Math.PI * 330) / 24000) * 7000),
+          i * 2,
+        );
+      for (let i = 0; i < 60; i++)
+        ws.send(
+          JSON.stringify({
+            serverContent: {
+              modelTurn: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: "audio/pcm;rate=24000",
+                      data: chunk.toString("base64"),
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+        );
+      ws.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+    }
+  });
+});
+const server = createApp(service).listen(8787, "127.0.0.1");
+await once(server, "listening");
+const gateway = attachLive(
+  server,
+  service,
+  () => new WebSocket(`ws://127.0.0.1:${providerPort}`),
+);
+const vite = await (async () => {
+  if (process.argv.includes("--production")) {
+    const production = await preview({
+      configFile: "apps/web/vite.config.ts",
+      preview: {
+        host: "127.0.0.1",
+        port: 5173,
+        strictPort: true,
+        proxy: { "/api": { target: "http://127.0.0.1:8787", ws: true } },
+      },
+    });
+    return {
+      close: () =>
+        new Promise<void>((resolve) =>
+          production.httpServer.close(() => resolve()),
+        ),
+    };
+  }
+  const development = await viteServer({
+    configFile: "apps/web/vite.config.ts",
+    server: { host: "127.0.0.1" },
+  });
+  await development.listen();
+  return development;
+})();
+let working: Promise<void> | undefined;
+const timer = setInterval(() => {
+  working = service.runJobs();
+  void working.catch(() => {});
+}, 200);
+const browser = await chromium.launch({
+  channel: process.env.PET_BROWSER_CHANNEL ?? "msedge",
+  headless: true,
+  args: [
+    "--use-fake-ui-for-media-stream",
+    "--use-fake-device-for-media-stream",
+    `--use-file-for-fake-audio-capture=${fakeMic}`,
+  ],
+});
+const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+  }),
+  page = await context.newPage();
+const errors: string[] = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.on("console", (msg) => {
+  if (msg.type() === "error" && !msg.text().includes("409 (Conflict)"))
+    errors.push(`${msg.text()} ${msg.location().url}`);
+});
+page.on("response", async (response) => {
+  // Concurrent transcript corrections can require the client's bounded revision retry.
+  if (
+    response.status() === 409 &&
+    (await response.json()).error === "REVISION_CONFLICT"
+  )
+    return;
+  if (response.status() >= 400)
+    errors.push(`${response.status()} ${response.url()}`);
+});
+try {
+  await page.goto("http://127.0.0.1:5173");
+  await page.getByRole("checkbox", { name: /本次为成人测试/ }).check();
+  await page.getByRole("button", { name: "开始模拟" }).click();
+  await expect
+    .poll(() => current()?.phase, { timeout: 15000 })
+    .toBe("RECORDING");
+  await expect(page.locator(".exam-avatar")).toBeVisible();
+  await expect(page.locator(".prompt-text")).toHaveCount(0);
+  await expect(page.locator(".conversation-log")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "播放题目", exact: true }),
+  ).toHaveCount(0);
+  await page.screenshot({ path: "output/gemini-browser/part1.png" });
+  console.log(
+    "PASS: automatic examiner playback and microphone start, hidden text/logs",
+  );
+  await expect
+    .poll(() => [current()?.part, current()?.phase], { timeout: 25000 })
+    .toEqual([2, "RECORDING"]);
+  await expect(page.getByAltText("当前练习原图")).toBeVisible();
+  await page.screenshot({ path: "output/gemini-browser/part2.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({
+    path: "output/gemini-browser/part2-mobile.png",
+    fullPage: true,
+  });
+  if (
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    )
+  )
+    throw Error("Mobile horizontal overflow");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.waitForTimeout(6500);
+  if (current().part !== 2 || current().phase !== "RECORDING")
+    throw Error("Part 2 must not end on a short pause");
+  await page.getByRole("button", { name: "我说完了", exact: true }).click();
+  console.log(
+    "PASS: Part 1 silence auto-submits; Part 2 preserves thinking pauses and picture-only view",
+  );
+  await expect
+    .poll(() => current()?.phase, { timeout: 15000 })
+    .toBe("LIVE_DISCUSSION");
+  await expect
+    .poll(
+      () =>
+        service.conversations
+          .list(current().id)
+          .some((m) => m.role === "partner"),
+      { timeout: 20000 },
+    )
+    .toBe(true);
+  await page.screenshot({ path: "output/gemini-browser/part3.png" });
+  await expect
+    .poll(
+      () =>
+        service.conversations
+          .list(current().id)
+          .some((m) => m.role === "partner" && m.status === "interrupted"),
+      { timeout: 20000 },
+    )
+    .toBe(true);
+  await page.getByRole("button", { name: "暂停", exact: true }).click();
+  await expect.poll(() => current()?.phase).toBe("PAUSED");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("button", { name: "继续练习", exact: true }).click();
+  await expect.poll(() => current()?.phase).toBe("LIVE_DISCUSSION");
+  await expect(page.locator(".exam-avatar.listening")).toBeVisible();
+  await page.getByRole("button", { name: "结束讨论", exact: true }).click();
+  await page.getByRole("button", { name: "进入 Part 4" }).click();
+  console.log(
+    "PASS: Live auto-reply, barge-in, pause/resume and discussion-end serialization",
+  );
+  await expect
+    .poll(() => current()?.phase, { timeout: 25000 })
+    .toBe("FINISHED");
+  await expect(page.locator(".conversation-log")).toBeVisible();
+  await expect
+    .poll(() =>
+      service.conversations
+        .list(current().id)
+        .some((m) => m.transcription === "pending"),
+    )
+    .toBe(false);
+  await page.getByRole("button", { name: "生成反馈", exact: true }).click();
+  await expect(
+    page.getByText("You express a preference.", { exact: true }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: "output/gemini-browser/result.png",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({
+    path: "output/gemini-browser/result-mobile.png",
+    fullPage: true,
+  });
+  assertNoErrors();
+  console.log(
+    "PASS: Part 4 automatic finish, full logs, Gemini feedback, mobile layout",
+  );
+  console.log(
+    JSON.stringify({
+      providerCalls: calls.length,
+      turns: current().turns.length,
+      messages: service.conversations.list(current().id).length,
+      realAccountCalls: 0,
+    }),
+  );
+} catch (e) {
+  await page.screenshot({
+    path: "output/gemini-browser/failure.png",
+    fullPage: true,
+  });
+  console.error(
+    JSON.stringify({
+      phase: current()?.phase,
+      part: current()?.part,
+      errors,
+      alerts: await page.getByRole("alert").allTextContents(),
+    }),
+  );
+  throw e;
+} finally {
+  clearInterval(timer);
+  await browser.close();
+  await working;
+  await vite.close();
+  for (const ws of gateway.clients) ws.terminate();
+  for (const ws of provider.clients) ws.terminate();
+  gateway.close();
+  await new Promise<void>((r) => server.close(() => r()));
+  await new Promise<void>((r) => provider.close(() => r()));
+  service.db.close();
+}
+function assertNoErrors() {
+  if (errors.length) throw Error(errors.join("\n"));
+}

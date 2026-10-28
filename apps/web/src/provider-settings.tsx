@@ -64,7 +64,9 @@ export function ProviderSettingsDialog({
         transcription: {
           enabled: draft.transcription.enabled,
           model: draft.transcription.model,
+          provider: draft.transcription.provider,
         },
+        voice: draft.voice,
         keys,
         clearKeys,
       };
@@ -185,7 +187,21 @@ export function ProviderSettingsDialog({
                 type="radio"
                 name="provider"
                 checked={selected === id}
-                onChange={() => change({ selectedProvider: id })}
+                onChange={() =>
+                  change({
+                    selectedProvider: id,
+                    ...(id === "gemini"
+                      ? {
+                          transcription: {
+                            ...draft.transcription,
+                            provider: "gemini",
+                            model: "gemini-3.5-transcribe",
+                            enabled: true,
+                          },
+                        }
+                      : {}),
+                  })
+                }
               />
               <span>{providerNames[id]}</span>
             </label>
@@ -208,20 +224,34 @@ export function ProviderSettingsDialog({
             }
           />
         </div>
-        {selected === "gemini" && (
-          <p className="settings-note">
-            Gemini 已解除练习限制（自用模式）。因官方条款限制未成年人使用，请务必使用已绑卡的付费版 API 密钥（避免数据用于模型训练），并在成人陪同下进行。
-            <a
-              href="https://ai.google.dev/gemini-api/terms"
-              target="_blank"
-              rel="noreferrer"
-            >
-              官方条款
-            </a>
-          </p>
-        )}
         <details className="transcription-settings">
-          <summary>录音转写 · OpenAI</summary>
+          <summary>
+            录音转写 · {providerNames[draft.transcription.provider]}
+          </summary>
+          <div className="api-field">
+            <label htmlFor="transcription-provider">转写服务</label>
+            <select
+              id="transcription-provider"
+              value={draft.transcription.provider}
+              disabled={busy}
+              onChange={(e) => {
+                const provider = e.target.value as "gemini" | "openai";
+                change({
+                  transcription: {
+                    ...draft.transcription,
+                    provider,
+                    model:
+                      provider === "gemini"
+                        ? "gemini-3.5-transcribe"
+                        : "gpt-transcribe",
+                  },
+                });
+              }}
+            >
+              <option value="gemini">Gemini</option>
+              <option value="openai">OpenAI</option>
+            </select>
+          </div>
           <label className="check-row">
             <input
               type="checkbox"
@@ -238,7 +268,8 @@ export function ProviderSettingsDialog({
             />
             启用录音转写
           </label>
-          {selected !== "openai" && keyField("openai")}
+          {selected !== draft.transcription.provider &&
+            keyField(draft.transcription.provider)}
           <div className="api-field">
             <label htmlFor="transcription-model">转写模型</label>
             <input
@@ -258,11 +289,76 @@ export function ProviderSettingsDialog({
               }
             />
           </div>
-          <p className="settings-note">
-            复用 OpenAI 密钥；选择 DeepSeek
-            对话时也需要配置。朗读继续使用设备语音。
-          </p>
+          <p className="settings-note">复用所选服务的密钥，保留考生原话。</p>
         </details>
+        {selected === "gemini" && (
+          <details className="transcription-settings" open>
+            <summary>考官声音与实时搭档 · Gemini</summary>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={draft.voice.enabled}
+                onChange={(e) =>
+                  change({
+                    voice: { ...draft.voice, enabled: e.target.checked },
+                  })
+                }
+              />
+              自然语音
+            </label>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={draft.voice.live}
+                onChange={(e) =>
+                  change({ voice: { ...draft.voice, live: e.target.checked } })
+                }
+              />
+              Part 3 实时讨论
+            </label>
+            {(
+              [
+                ["model", "朗读模型"],
+                ["liveModel", "实时模型"],
+                ["examiner", "考官音色"],
+                ["partner", "搭档音色"],
+              ] as const
+            ).map(([field, label]) => (
+              <div className="api-field" key={field}>
+                <label htmlFor={`voice-${field}`}>{label}</label>
+                <input
+                  id={`voice-${field}`}
+                  value={draft.voice[field]}
+                  disabled={busy}
+                  maxLength={120}
+                  onChange={(e) =>
+                    change({
+                      voice: { ...draft.voice, [field]: e.target.value },
+                    })
+                  }
+                />
+              </div>
+            ))}
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={busy}
+              onClick={() =>
+                change({
+                  transcription: {
+                    ...draft.transcription,
+                    provider: "gemini",
+                    model: "gemini-3.5-transcribe",
+                    enabled: true,
+                  },
+                  voice: { ...draft.voice, enabled: true, live: true },
+                })
+              }
+            >
+              使用 Gemini 全流程
+            </button>
+          </details>
+        )}
         <div className="api-switches">
           <label className="check-row">
             <input

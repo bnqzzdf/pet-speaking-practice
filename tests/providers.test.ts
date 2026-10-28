@@ -28,10 +28,15 @@ const output = {
 function settings() {
   const p = new ProviderSettingsStore(".local", {}, false);
   p.update({
+    selectedProvider: "openai",
     enabled: true,
     adultOrSyntheticOnly: true,
     keys: { openai: "test-secret", deepseek: "other-secret" },
-    transcription: { enabled: true },
+    transcription: {
+      enabled: true,
+      provider: "openai",
+      model: "gpt-transcribe",
+    },
   });
   return p;
 }
@@ -217,7 +222,7 @@ test("settings never expose keys, blank preserves, env cannot be falsely cleared
   p.update({ selectedProvider: "gemini", keys: { gemini: "g" } });
   assert.equal(p.lock(true, false).id, "gemini");
   p.update({ selectedProvider: "deepseek", clearKeys: ["openai"] });
-  assert.throws(() => p.lock(false, true), /OPENAI_TRANSCRIPTION_REQUIRED/);
+  assert.throws(() => p.lock(false, true), /TRANSCRIPTION_REQUIRED/);
   assert.equal(p.lock(true, false).id, "deepseek");
   const env = new ProviderSettingsStore(
     ".local",

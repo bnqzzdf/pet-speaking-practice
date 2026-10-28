@@ -1,4 +1,28 @@
 const messages: Record<string, string> = {
+  LOCAL_RECORDS_REQUIRED: "请从本机练习记录页面访问。",
+  INVALID_EXPORT_FORMAT: "请选择原录音格式或 WAV。",
+  EXPORT_IN_PROGRESS: "这场练习正在导出，请稍后再试。",
+  EXPORT_TOO_LARGE: "本场材料超过打包大小上限，请逐段下载录音。",
+  ASSET_UNAVAILABLE: "这份录音或题图暂不可用。",
+  TRANSCRIPTION_REQUIRED:
+    "请配置所选转写服务的密钥并启用录音转写。Gemini 流程无需 OpenAI 密钥。",
+  VOICE_NOT_CONFIGURED:
+    "请在 API 设置中启用 Gemini 自然语音并配置 Gemini 密钥。",
+  SPEECH_AUDIO_INVALID: "语音服务未返回有效音频，请检查朗读模型。",
+  SPEECH_RETRY_LIMIT:
+    "此台词的声音生成已失败三次，请检查配置或更换朗读模型后重试。",
+  TRANSCRIPTION_FORMAT_UNSUPPORTED:
+    "当前录音格式不受转写服务支持，请使用支持 WebM/Opus 的浏览器。",
+  LIVE_CONNECTION_LOST:
+    "实时语音连接已中断，已保存录音保留在本机，请恢复讨论。",
+  LIVE_PROVIDER_ERROR:
+    "Gemini Live 未接受请求，请检查实时模型、密钥和账号权限。",
+  LIVE_TIMEOUT: "搭档响应超时，讨论已暂停，请恢复。",
+  LIVE_RECONNECT_REQUIRED:
+    "实时连接需要更新，讨论已暂停；恢复后将载入已保存的对话。",
+  LIVE_ALREADY_CONNECTED: "此讨论已在另一个连接中进行，请稍后恢复。",
+  LIVE_TURN_TOO_LONG: "本轮录音已接近五分钟，已保存并暂停。",
+  LIVE_OUTPUT_TOO_LONG: "搭档发言过长，已停止播放并保留记录。",
   PROVIDER_DISABLED: "API 练习尚未启用，请检查 API 设置。",
   PROVIDER_KEY_REQUIRED: "尚未配置所选服务的密钥。",
   INVALID_PROVIDER_SETTINGS: "设置格式不正确，请检查模型名称和密钥。",

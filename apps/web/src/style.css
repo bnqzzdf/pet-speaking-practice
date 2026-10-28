@@ -354,7 +354,8 @@ button {
   font-size: 14px;
   line-height: 1.8;
 }
-.turn-row:has(.turn-transcript) {
+.turn-row:has(.turn-transcript),
+.turn-row:has(.inline-replay) {
   flex-wrap: wrap;
 }
 .turn-transcript {
@@ -1163,6 +1164,12 @@ audio {
   width: 100%;
   margin: 0 0 12px;
 }
+.inline-replay {
+  display: block;
+  flex-basis: 100%;
+  min-width: 0;
+  margin: 8px 0 0;
+}
 .site-footer {
   display: flex;
   align-items: flex-start;
@@ -1420,3 +1427,152 @@ audio {
     scroll-behavior: auto !important;
   }
 }
+/* The voice stage: the image is the task; the person carries the dialogue. */
+.exam-avatar {
+  --avatar-back: #e8eddf;
+  --avatar-shirt: #667d69;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 280px;
+}
+.exam-avatar.partner {
+  --avatar-back: #eee3d6;
+  --avatar-shirt: #af785c;
+}
+.avatar-portrait {
+  width: min(270px, 72vw);
+  overflow: hidden;
+  border-radius: 48% 48% 36% 36%;
+}
+.avatar-portrait svg {
+  display: block;
+  width: 100%;
+}
+.avatar-name {
+  margin-top: 16px;
+  font-size: 15px;
+  color: #556155;
+  letter-spacing: 0.16em;
+}
+.avatar-presence {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  height: 24px;
+  margin-top: 6px;
+}
+.avatar-presence i {
+  width: 4px;
+  height: 4px;
+  background: #81947c;
+  border-radius: 4px;
+}
+.thinking .avatar-presence i {
+  animation: pet-presence 1.3s ease-in-out infinite;
+}
+.thinking .avatar-presence i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.thinking .avatar-presence i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+.avatar-eyes {
+  transform-origin: 120px 120px;
+  animation: pet-blink 7s infinite;
+}
+@keyframes pet-blink {
+  0%,
+  45%,
+  49%,
+  100% {
+    transform: scaleY(1);
+  }
+  47% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes pet-presence {
+  50% {
+    opacity: 0.35;
+    transform: translateY(-3px);
+  }
+}
+.practice-stage.with-image {
+  grid-template-columns: minmax(0, 1.7fr) minmax(220px, 0.8fr);
+}
+.conversation-log {
+  margin: 32px 0;
+  background: #fbfaf5;
+  border: 1px solid #e1e4d8;
+  border-radius: 24px;
+  padding: 24px;
+}
+.log-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.log-heading h2 {
+  font-size: 20px;
+}
+.conversation-message {
+  padding: 18px 12px;
+  border-bottom: 1px solid #e2e5dc;
+}
+.conversation-message.candidate {
+  border-left: 3px solid #93a48d;
+  padding-left: 16px;
+}
+.conversation-message > div {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.conversation-message span {
+  font-size: 12px;
+  color: #737b70;
+}
+.conversation-message p {
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 650px) {
+  .practice-stage.with-image {
+    grid-template-columns: 1fr;
+  }
+  .with-image .exam-avatar {
+    min-height: 150px;
+  }
+  .with-image .avatar-portrait {
+    width: 140px;
+  }
+  .conversation-log {
+    padding: 16px;
+  }
+  .avatar-name {
+    margin-top: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .avatar-eyes,
+  .thinking .avatar-presence i {
+    animation: none;
+  }
+}
+.part2-time-setting {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.answer-timer {
+  margin-top: 16px;
+  text-align: center;
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.answer-timer > span + span { color: #737b70; font-size: 16px; }
+.answer-timer p { margin: 6px 0 0; font-size: 13px; color: #737b70; }

@@ -28,6 +28,7 @@ export type Phase =
   | "PARTNER_PENDING"
   | "PARTNER_PLAYING"
   | "PART_END_CONFIRM"
+  | "LIVE_DISCUSSION"
   | "PAUSED"
   | "FINISHED";
 export interface Turn {
@@ -50,6 +51,7 @@ export interface Session {
   cardId: string;
   mode: "full" | "single";
   selectedPart: number;
+  part2Seconds?: number;
   part: number;
   index: number;
   followup: boolean;
@@ -153,12 +155,23 @@ export function allowed(s: Session): string[] {
       return [...a, "IMAGE_CONFIRMED", "IMAGE_RETRY"];
     case "PROMPT":
     case "PARTNER_PLAYING":
-      return [...a, "PLAYBACK_COMPLETED"];
+      return [
+        ...a,
+        "PLAYBACK_STARTED",
+        "PLAYBACK_COMPLETED",
+        "PLAYBACK_INTERRUPTED",
+        "TEXT_ACKNOWLEDGED",
+      ];
+    case "LIVE_DISCUSSION":
+      return [...a, "DISCUSSION_END_REQUESTED"];
     case "AWAITING_ANSWER":
       return [
         ...a,
         "ANSWER_STARTED",
         "QUESTION_SKIPPED",
+        ...(s.part === 3 && s.providerConfig?.voice?.live && !s.syntheticMode
+          ? ["LIVE_STARTED"]
+          : []),
         ...(s.part === 3 ? ["DISCUSSION_END_REQUESTED"] : []),
       ];
     case "RECORDING":
@@ -244,8 +257,16 @@ export function reduce(
       s.phase = event.type === "IMAGE_DECODED" ? "WAIT_READY" : "PROMPT";
       break;
     case "PLAYBACK_COMPLETED":
+    case "TEXT_ACKNOWLEDGED":
       match("utteranceId", s.utteranceId);
       s.phase = "AWAITING_ANSWER";
+      break;
+    case "PLAYBACK_STARTED":
+    case "PLAYBACK_INTERRUPTED":
+      match("utteranceId", s.utteranceId);
+      break;
+    case "LIVE_STARTED":
+      s.phase = "LIVE_DISCUSSION";
       break;
     case "ANSWER_STARTED":
       match("turnId", s.turnId);

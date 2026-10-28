@@ -10,13 +10,20 @@
     "import:content": "tsx scripts/import-content.ts",
     "check": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
+    "test:voice-browser": "tsx scripts/test-gemini-browser.ts",
+    "test:voice-browser:production": "npm run build && tsx scripts/test-gemini-browser.ts --production",
+    "test:records-browser": "npm run build && tsx scripts/test-records-browser.ts",
+    "test:part2-timing-browser": "npm run build && tsx scripts/test-part2-timing-browser.ts",
     "build": "npm run check && vite build --config apps/web/vite.config.ts"
   },
   "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@ffprobe-installer/ffprobe": "^2.1.2",
     "express": "^5.1.0",
+    "fflate": "^0.8.3",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "ws": "^8.22.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {
@@ -25,6 +32,7 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^5.0.0",
     "concurrently": "^9.2.0",
     "prettier": "^3.9.10",

@@ -1,0 +1,303 @@
+.records-shell {
+  max-width: 1120px;
+  padding-bottom: 64px;
+}
+.records-shell a {
+  text-decoration: none;
+  color: inherit;
+}
+.records-shell .records-brand {
+  display: flex;
+}
+.records-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: center;
+  margin: 34px 0 24px;
+}
+.records-heading h1 {
+  font-size: 32px;
+  margin: 0 0 10px;
+}
+.records-heading p,
+.record-date {
+  color: var(--muted);
+  margin: 0;
+  font-size: 14px;
+}
+.records-heading .record-date {
+  margin-bottom: 12px;
+}
+.record-back {
+  display: inline-block;
+  margin-top: 28px;
+  font-size: 14px;
+  color: var(--green) !important;
+}
+.records-filters {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+.records-filters input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--surface);
+}
+.records-filters select,
+.record-export-actions select {
+  width: auto;
+  min-width: 155px;
+  margin: 0;
+}
+.record-list {
+  display: grid;
+  gap: 14px;
+}
+.record-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+.record-card:hover {
+  border-color: #91aa98;
+  box-shadow: 0 3px 14px #275e4b0a;
+}
+.record-card-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.record-card h2 {
+  font-size: 19px;
+  margin: 0;
+}
+.record-card p {
+  margin: 12px 0 10px;
+  font-size: 14px;
+}
+.record-card time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.record-card-counts {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.record-badge {
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 20px;
+  background: #edf1e7;
+  white-space: nowrap;
+}
+.record-badge.ended-early,
+.record-badge.in-progress {
+  background: #f4ebdf;
+  color: #8b633b;
+}
+.record-export {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 24px;
+  background: var(--surface);
+}
+.record-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  margin-bottom: 24px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.record-totals strong {
+  font-size: 24px;
+  color: var(--ink);
+  font-weight: 500;
+  margin-right: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.record-export-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.record-export p {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 18px 0 0;
+  line-height: 1.7;
+}
+.record-export .record-notice {
+  color: #926940;
+}
+.record-part-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 28px 0 20px;
+}
+.record-part-tabs button {
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 10px 17px;
+  border-radius: 24px;
+  color: var(--muted);
+}
+.record-part-tabs .selected {
+  background: var(--green);
+  color: white;
+}
+.record-part {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 24px;
+  margin-bottom: 20px;
+}
+.record-part-heading {
+  margin-bottom: 22px;
+}
+.record-part-heading h2 {
+  font-size: 20px;
+  margin: 0;
+}
+.record-part-heading h2 span {
+  font-size: 14px;
+  font-weight: 400;
+  margin-left: 8px;
+  color: var(--muted);
+}
+.record-picture {
+  margin-top: 18px;
+  font-size: 13px;
+}
+.record-picture img {
+  display: block;
+  max-width: 100%;
+  max-height: 440px;
+  margin-top: 14px;
+  border-radius: 12px;
+  object-fit: contain;
+}
+.record-entry {
+  padding: 20px 16px;
+  border-top: 1px solid var(--line);
+}
+.record-entry.candidate {
+  border-left: 3px solid #91a48c;
+  background: #f8f9f4;
+}
+.record-entry-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.record-entry-heading strong {
+  font-size: 15px;
+}
+.record-entry-heading span,
+.record-provenance {
+  color: var(--muted);
+  font-size: 12px;
+}
+.record-question {
+  margin: 16px 0 0;
+  padding: 0 0 0 12px;
+  border-left: 2px solid #d8dfd1;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.record-text {
+  font-size: 16px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 14px 0;
+}
+.record-file {
+  margin-top: 12px;
+}
+.record-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.record-file-actions > span {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.record-file audio {
+  display: block;
+  margin: 10px 0 0;
+  min-width: 0;
+}
+.records-empty {
+  text-align: center;
+  padding: 45px 16px;
+  color: var(--muted);
+  line-height: 1.8;
+}
+@media (max-width: 700px) {
+  .records-heading h1 {
+    font-size: 25px;
+  }
+  .records-heading {
+    align-items: flex-start;
+  }
+  .records-filters {
+    flex-direction: column;
+  }
+  .record-card {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 20px;
+    gap: 16px;
+  }
+  .record-card-counts {
+    gap: 14px;
+  }
+  .record-card-counts svg {
+    margin-left: auto;
+  }
+  .record-export,
+  .record-part {
+    padding: 18px;
+  }
+  .record-export-actions > * {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+  .record-totals {
+    gap: 15px;
+  }
+  .record-totals strong {
+    font-size: 20px;
+  }
+  .record-entry {
+    padding: 18px 10px;
+  }
+  .record-file-actions {
+    gap: 6px;
+  }
+  .record-text {
+    font-size: 15px;
+  }
+}

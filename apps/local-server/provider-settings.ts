@@ -1,3 +1,4 @@
+import { DEFAULT_VOICE } from "../../packages/api-contracts/providers.ts";
 import {
   readFileSync,
   writeFileSync,
@@ -49,7 +50,22 @@ const updateSchema = z
       .optional(),
     clearKeys: z.array(z.enum(ids)).max(3).optional(),
     transcription: z
-      .object({ enabled: z.boolean().optional(), model: model.optional() })
+      .object({
+        enabled: z.boolean().optional(),
+        model: model.optional(),
+        provider: z.enum(["gemini", "openai"]).optional(),
+      })
+      .strict()
+      .optional(),
+    voice: z
+      .object({
+        enabled: z.boolean().optional(),
+        model: model.optional(),
+        examiner: model.optional(),
+        partner: model.optional(),
+        live: z.boolean().optional(),
+        liveModel: model.optional(),
+      })
       .strict()
       .optional(),
   })
@@ -59,12 +75,17 @@ type Saved = {
   enabled: boolean;
   adultOrSyntheticOnly: boolean;
   models: Record<ProviderId, string>;
-  transcription: { enabled: boolean; model: string };
+  transcription: {
+    enabled: boolean;
+    model: string;
+    provider: "openai" | "gemini";
+  };
+  voice: typeof DEFAULT_VOICE;
   configVersion: number;
 };
 export class ProviderSettingsStore {
   private settings: Saved = {
-    selectedProvider: "openai",
+    selectedProvider: "gemini",
     enabled: false,
     adultOrSyntheticOnly: false,
     models: {
@@ -72,7 +93,12 @@ export class ProviderSettingsStore {
       deepseek: "deepseek-flash",
       gemini: "gemini-3.8-flash",
     },
-    transcription: { enabled: false, model: "gpt-transcribe" },
+    transcription: {
+      enabled: true,
+      model: "gemini-3.5-transcribe",
+      provider: "gemini",
+    },
+    voice: { ...DEFAULT_VOICE },
     configVersion: 1,
   };
   private keys: Partial<Record<ProviderId, string>> = {};
@@ -99,7 +125,9 @@ export class ProviderSettingsStore {
         transcription: {
           ...this.settings.transcription,
           ...clean.transcription,
+          provider: clean.transcription?.provider ?? "openai",
         },
+        voice: { ...DEFAULT_VOICE, ...clean.voice },
         configVersion: Number.isInteger(parsed.configVersion)
           ? parsed.configVersion
           : 1,
@@ -184,7 +212,7 @@ export class ProviderSettingsStore {
       storage: this.storage,
       transcription: {
         ...this.settings.transcription,
-        hasKey: !!this.key("openai"),
+        hasKey: !!this.key(this.settings.transcription.provider),
       },
       geminiPracticeAllowed: true,
     };
@@ -213,6 +241,7 @@ export class ProviderSettingsStore {
       ...plain,
       models: { ...this.settings.models, ...patch.models },
       transcription: { ...this.settings.transcription, ...patch.transcription },
+      voice: { ...this.settings.voice, ...patch.voice },
       configVersion: this.settings.configVersion + 1,
     };
     if (this.persistent) {
@@ -247,14 +276,19 @@ export class ProviderSettingsStore {
     if (!this.key(id)) throw new ProviderError("PROVIDER_KEY_REQUIRED");
     if (
       !synthetic &&
-      (!this.settings.transcription.enabled || !this.key("openai"))
+      (!this.settings.transcription.enabled ||
+        !this.key(this.settings.transcription.provider))
     )
-      throw new ProviderError("OPENAI_TRANSCRIPTION_REQUIRED");
+      throw new ProviderError("TRANSCRIPTION_REQUIRED");
+    if (id === "gemini" && this.settings.voice.enabled && !this.key("gemini"))
+      throw new ProviderError("PROVIDER_KEY_REQUIRED");
     return {
       mode: "api",
       id,
       model: this.settings.models[id],
       transcriptionModel: this.settings.transcription.model,
+      transcriptionProvider: this.settings.transcription.provider,
+      voice: id === "gemini" ? { ...this.settings.voice } : undefined,
       configVersion: this.settings.configVersion,
       dataScope: synthetic ? "synthetic" : "adult",
     };
@@ -271,9 +305,20 @@ export class ProviderSettingsStore {
   }
   transcriptionKey(locked: LockedProvider) {
     this.config(locked);
-    if (!this.settings.transcription.enabled || !this.key("openai"))
-      throw new ProviderError("OPENAI_TRANSCRIPTION_REQUIRED");
-    return this.key("openai");
+    const provider = locked.transcriptionProvider ?? "openai";
+    if (!this.settings.transcription.enabled || !this.key(provider))
+      throw new ProviderError("TRANSCRIPTION_REQUIRED");
+    return this.key(provider);
+  }
+  voiceConfig(locked: LockedProvider) {
+    this.config(locked);
+    if (
+      !locked.voice?.enabled ||
+      !this.settings.voice.enabled ||
+      !this.key("gemini")
+    )
+      throw new ProviderError("VOICE_NOT_CONFIGURED");
+    return { ...locked.voice, key: this.key("gemini") };
   }
   stamp() {
     return this.generation;

@@ -5,17 +5,25 @@ import { Icon, VersionNote, parts } from "./ui";
 import { ProviderSettingsDialog, providerNames } from "./provider-settings";
 import { FeedbackPanel } from "./feedback-panel";
 import { errorMessage } from "./errors";
+import { AudioEngine } from "./audio/engine";
+import { VoiceGate } from "./audio/voice-gate";
+import { LiveClient } from "./audio/live-client";
+import { ExamAvatar } from "./components/ExamAvatar";
+import { RecordsPage } from "./records-page";
 import type {
   LockedProvider,
   PartnerJobView,
   ProviderSettings,
+  ConversationMessage,
 } from "../../../packages/api-contracts/providers";
 type View = {
   mode: "full" | "single";
   selectedPart: number;
+  part2Seconds?: number;
   syntheticMode?: boolean;
   provider?: LockedProvider | { mode: "demo" };
   partnerJob?: PartnerJobView | null;
+  messages: ConversationMessage[];
   id: string;
   part: number;
   phase: string;
@@ -74,7 +82,8 @@ async function api(
   } catch {
     throw Error("本地服务正在重启或连接中断，请稍后重新连接");
   }
-  if (!r.ok) throw Error(errorMessage(x.error));
+  if (!r.ok)
+    throw Object.assign(Error(errorMessage(x.error)), { code: x.error });
   return x;
 }
 async function bytesHash(blob: Blob) {
@@ -91,6 +100,7 @@ function App() {
     [sets, setSets] = useState<{ id: string; title: string }[]>([]),
     [setId, setSetId] = useState("SET-00"),
     [part, setPart] = useState("0"),
+    [part2Seconds, setPart2Seconds] = useState(60),
     [side, setSide] = useState("A"),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -99,13 +109,49 @@ function App() {
     [demo, setDemo] = useState(localStorage.petDemo === "true"),
     [text, setText] = useState(""),
     [status, setStatus] = useState(""),
-    [audio, setAudio] = useState("");
+    [audio, setAudio] = useState<{ target: string; url: string } | null>(null);
+  const replayRequest = useRef(0);
+  useEffect(
+    () => () => {
+      if (audio) URL.revokeObjectURL(audio.url);
+    },
+    [audio],
+  );
+  useEffect(
+    () => () => {
+      replayRequest.current++;
+    },
+    [],
+  );
   const [providerSettings, setProviderSettings] =
     useState<ProviderSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [providerMode, setProviderMode] = useState<"demo" | "api">("demo");
+  const [providerMode, setProviderMode] = useState<"demo" | "api">("api");
   const [adultDataConfirmed, setAdultDataConfirmed] = useState(false);
   const [recordingLive, setRecordingLive] = useState(false);
+  const [audioReady, setAudioReady] = useState(false),
+    [preparing, setPreparing] = useState(false);
+  const [assisted, setAssisted] = useState(false),
+    [avatarState, setAvatarState] = useState("idle"),
+    [level, setLevel] = useState(0);
+  const engine = useRef(new AudioEngine()),
+    live = useRef<LiveClient | null>(null),
+    auto = useRef(false);
+  const answerDeadline = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const speechStarted = useRef(false);
+  const [answerClockStart, setAnswerClockStart] = useState<number | null>(null);
+  const [answerSeconds, setAnswerSeconds] = useState(0);
+  const part2Limit = s?.part2Seconds ?? (s?.mode === "single" ? 180 : 60);
+  useEffect(() => {
+    if (!recordingLive || answerClockStart === null) return;
+    const tick = () =>
+      setAnswerSeconds(Math.floor((Date.now() - answerClockStart) / 1000));
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => clearInterval(timer);
+  }, [recordingLive, answerClockStart]);
   const state = useRef(s);
   state.current = s;
   const recorder = useRef<MediaRecorder | null>(null),
@@ -174,8 +220,29 @@ function App() {
     };
     const key = `pet:pending:${snapshot.id}`;
     localStorage.setItem(key, JSON.stringify(e));
-    const x = await api(`/api/sessions/${snapshot.id}/events`, e);
+    let x;
+    try {
+      x = await api(`/api/sessions/${snapshot.id}/events`, e);
+    } catch (error) {
+      if ((error as { code?: string }).code !== "REVISION_CONFLICT")
+        throw error;
+      const latest: View = await api(`/api/sessions/${snapshot.id}`);
+      if (
+        latest.epoch !== snapshot.epoch ||
+        latest.deviceId !== snapshot.deviceId ||
+        latest.phase !== snapshot.phase ||
+        latest.turnId !== snapshot.turnId ||
+        latest.utteranceId !== snapshot.utteranceId
+      )
+        throw error;
+      // A background transcript correction changes revision, but not this action's binding.
+      e.revision = latest.revision;
+      localStorage.setItem(key, JSON.stringify(e));
+      x = await api(`/api/sessions/${snapshot.id}/events`, e);
+    }
     localStorage.removeItem(key);
+    if (!state.current || x.state.revision >= state.current.revision)
+      state.current = x.state;
     setS((prev) =>
       !prev || x.state.revision >= prev.revision ? x.state : prev,
     );
@@ -185,18 +252,31 @@ function App() {
     generation.current++;
     speechSynthesis.cancel();
     speech.current = null;
+    engine.current.stop();
     setStatus("");
   }
   async function pause() {
     stopPlayback();
+    if (live.current) {
+      await live.current.transition("PAUSE");
+      live.current = null;
+      engine.current.releaseMicrophone();
+      setAvatarState("paused");
+      return;
+    }
+    clearTimeout(answerDeadline.current);
+    engine.current.stopCapture();
     const saving =
       recorder.current?.state === "recording"
         ? stopRecording(false)
         : Promise.resolve();
     await event("PAUSE");
     await saving;
+    engine.current.releaseMicrophone();
+    setAvatarState("paused");
   }
   useEffect(() => {
+    engine.current.onLevel = setLevel;
     api("/api/sets")
       .then(setSets)
       .catch((e) => setError(e.message));
@@ -213,7 +293,10 @@ function App() {
     document.addEventListener("visibilitychange", handler);
     return () => {
       document.removeEventListener("visibilitychange", handler);
+      clearTimeout(answerDeadline.current);
       stopPlayback();
+      live.current?.close();
+      engine.current.dispose();
     };
   }, []);
   useEffect(() => {
@@ -224,6 +307,14 @@ function App() {
     );
     return () => clearInterval(timer);
   }, [s?.phase]);
+  const pendingTranscripts = s?.messages?.some(
+    (m) => m.transcription === "pending",
+  );
+  useEffect(() => {
+    if (s?.phase !== "FINISHED" || !pendingTranscripts) return;
+    const timer = setInterval(() => void refresh().catch(() => {}), 1500);
+    return () => clearInterval(timer);
+  }, [s?.phase, pendingTranscripts]);
   const card = s?.current.card;
   useEffect(() => {
     stopPlayback();
@@ -262,10 +353,49 @@ function App() {
     };
   }, [card?.id, card?.displayRevision]);
   async function play() {
-    if (!s) return;
+    const snap = state.current;
+    if (!snap) return;
     stopPlayback();
-    const g = generation.current,
-      u = new SpeechSynthesisUtterance(s.current.text);
+    const g = generation.current;
+    setAvatarState("thinking");
+    if (snap.provider?.mode === "api" && snap.provider.voice?.enabled) {
+      const response = await fetch(`/api/sessions/${snap.id}/speech`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Device-Id": device,
+          Authorization: `Bearer ${credentials!.token}`,
+        },
+        body: JSON.stringify({ utteranceId: snap.utteranceId }),
+      });
+      if (!response.ok) {
+        const x = await response.json();
+        throw Error(errorMessage(x.error));
+      }
+      const bytes = await response.arrayBuffer();
+      if (g !== generation.current) return;
+      const playing = await event(
+        "PLAYBACK_STARTED",
+        { utteranceId: snap.utteranceId },
+        state.current,
+      );
+      if (g !== generation.current) return;
+      setAvatarState("speaking");
+      const complete = await engine.current.play(bytes);
+      if (
+        complete &&
+        g === generation.current &&
+        state.current?.utteranceId === snap.utteranceId
+      )
+        await event(
+          "PLAYBACK_COMPLETED",
+          { utteranceId: snap.utteranceId },
+          playing,
+        );
+      setAvatarState("listening");
+      return;
+    }
+    const u = new SpeechSynthesisUtterance(snap.current.text);
     u.lang = "en-GB";
     u.rate = 0.9;
     speech.current = u;
@@ -273,10 +403,14 @@ function App() {
     u.onend = () => {
       if (
         g === generation.current &&
-        state.current?.utteranceId === s.utteranceId
+        state.current?.utteranceId === snap.utteranceId
       )
         void guard(async () => {
-          await event("PLAYBACK_COMPLETED", { utteranceId: s.utteranceId }, s);
+          await event(
+            "PLAYBACK_COMPLETED",
+            { utteranceId: snap.utteranceId },
+            snap,
+          );
           setStatus("");
         });
     };
@@ -289,6 +423,7 @@ function App() {
     speechSynthesis.speak(u);
   }
   async function startRecording() {
+    const s = state.current;
     if (!s) return;
     drafts.current = JSON.parse(
       localStorage[`pet:drafts:${s.id}:${s.turnId}`] ?? "[]",
@@ -299,9 +434,7 @@ function App() {
         typeof MediaRecorder === "undefined"
       )
         throw Error("本设备不支持录音");
-      stream.current = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-      });
+      stream.current = await engine.current.microphone();
     }
     const next = await event("ANSWER_STARTED", { turnId: s.turnId });
     if (demo) {
@@ -345,8 +478,42 @@ function App() {
         });
     };
     m.start(2000);
+    clearTimeout(answerDeadline.current);
+    setAnswerClockStart(null);
+    setAnswerSeconds(0);
+    const startAnswerClock = () => {
+      setAnswerClockStart(Date.now());
+      answerDeadline.current = setTimeout(
+        () => {
+          if (recorder.current === m && m.state === "recording")
+            void guard(() => stopRecording(true));
+        },
+        (s.part2Seconds ?? (s.mode === "single" ? 180 : 60)) * 1000,
+      );
+    };
+    if (s.part === 2 && (assisted || !audioReady)) startAnswerClock();
     setRecordingLive(true);
     setStatus("");
+    setAvatarState("listening");
+    if (!assisted && audioReady) {
+      const gate = new VoiceGate(s.part === 3 ? 1600 : 2400);
+      speechStarted.current = false;
+      await engine.current.capture((_pcm, rms) => {
+        const change = gate.feed(rms, 100);
+        if (change === "start" && !speechStarted.current) {
+          speechStarted.current = true;
+          if (s.part === 2) startAnswerClock();
+        }
+        if (
+          change === "end" &&
+          s.part !== 2 &&
+          recorder.current?.state === "recording"
+        ) {
+          engine.current.stopCapture();
+          void guard(() => stopRecording(true));
+        }
+      });
+    }
   }
   async function uploadChunk(recordingId: string, n: number, b: Blob) {
     await api(`/api/recordings/${recordingId}/chunks/${n}`, b, "PUT", {
@@ -355,6 +522,8 @@ function App() {
     });
   }
   async function stopRecording(submit: boolean) {
+    engine.current.stopCapture();
+    clearTimeout(answerDeadline.current);
     const snap = state.current!;
     if (demo) {
       if (submit) {
@@ -390,7 +559,6 @@ function App() {
       m.onstop = () => resolve();
       m.stop();
     });
-    stream.current?.getTracks().forEach((t) => t.stop());
     await pending.current;
     setRecordingLive(false);
     localStorage[`pet:recording:${snap.id}`] = JSON.stringify({
@@ -441,21 +609,28 @@ function App() {
     }
     localStorage.removeItem(`pet:recording:${snap.id}`);
   }
-  async function replay(r: string) {
-    const response = await fetch(`/api/recordings/${r}/audio`, {
+  async function replay(target: string, path: string) {
+    const request = ++replayRequest.current;
+    setAudio(null);
+    const response = await fetch(path, {
       headers: { Authorization: `Bearer ${credentials!.token}` },
     });
     if (!response.ok) throw Error("这段录音不可回听");
-    if (audio) URL.revokeObjectURL(audio);
-    setAudio(URL.createObjectURL(await response.blob()));
+    const blob = await response.blob();
+    if (request !== replayRequest.current) return;
+    setAudio({ target, url: URL.createObjectURL(blob) });
   }
   async function beginPractice() {
+    await engine.current.unlock();
+    setAudioReady(true);
+    if (!demo) await engine.current.microphone();
     const x = await api("/api/sessions", {
       setId,
       deviceId: device,
       mode: part === "0" ? "full" : "single",
       part: Number(part) || 1,
       side,
+      part2Seconds,
       syntheticMode: demo,
       providerMode,
       adultDataConfirmed,
@@ -464,6 +639,22 @@ function App() {
     localStorage.petSession = JSON.stringify(credentials);
     setStatus("");
     setS(x.state);
+    state.current = x.state;
+    if (x.state.provider?.voice?.enabled) {
+      setPreparing(true);
+      try {
+        const manifest = await api(
+          `/api/sessions/${x.state.id}/speech/manifest`,
+        );
+        for (let i = 0; i < manifest.count; i++) {
+          setStatus(`正在准备考官声音 ${i + 1}/${manifest.count}`);
+          await api(`/api/sessions/${x.state.id}/speech/prepare`, { index: i });
+        }
+      } finally {
+        setPreparing(false);
+        setStatus("");
+      }
+    }
   }
   async function checkMicrophone() {
     const st = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -472,8 +663,15 @@ function App() {
   }
   async function endPractice() {
     stopPlayback();
+    if (live.current) {
+      await live.current.transition("END_SESSION");
+      live.current = null;
+      engine.current.releaseMicrophone();
+      return;
+    }
     if (recorder.current?.state === "recording") await stopRecording(false);
     await event("END_SESSION");
+    engine.current.releaseMicrophone();
   }
   async function discardRecording() {
     if (!s) return;
@@ -513,8 +711,11 @@ function App() {
   }
   function newPractice() {
     stopPlayback();
-    if (audio) URL.revokeObjectURL(audio);
-    setAudio("");
+    live.current?.close();
+    live.current = null;
+    engine.current.releaseMicrophone();
+    replayRequest.current++;
+    setAudio(null);
     setText("");
     setAdultDataConfirmed(false);
     setRecordingLive(false);
@@ -536,6 +737,101 @@ function App() {
     URL.revokeObjectURL(url);
   }
   const isPrompt = s?.phase === "PROMPT" || s?.phase === "PARTNER_PLAYING";
+  const automatic =
+    !demo &&
+    !assisted &&
+    s?.provider?.mode === "api" &&
+    s.provider.voice?.enabled;
+  useEffect(() => {
+    if (s?.phase !== "LIVE_DISCUSSION") {
+      live.current?.close();
+      live.current = null;
+    }
+    if (s?.phase === "FINISHED" || s?.phase === "PAUSED") {
+      engine.current.releaseMicrophone();
+      clearTimeout(answerDeadline.current);
+    }
+    if (
+      !automatic ||
+      !audioReady ||
+      busy ||
+      preparing ||
+      error ||
+      !s ||
+      s.deviceId !== device ||
+      auto.current
+    )
+      return;
+    if (
+      ![
+        "WAIT_READY",
+        "PROMPT",
+        "PARTNER_PLAYING",
+        "AWAITING_ANSWER",
+        "LIVE_DISCUSSION",
+      ].includes(s.phase) ||
+      (s.phase === "LIVE_DISCUSSION" && live.current) ||
+      (s.phase === "WAIT_READY" && !image)
+    )
+      return;
+    const advance = async () => {
+      if (s.phase === "WAIT_READY" && image && !document.hidden)
+        await event("IMAGE_CONFIRMED", {
+          cardId: card!.id,
+          hash: card!.hash,
+          displayRevision: card!.displayRevision,
+        });
+      else if (isPrompt) await play();
+      else if (s.phase === "AWAITING_ANSWER") {
+        if (
+          s.part === 3 &&
+          s.provider?.mode === "api" &&
+          s.provider.voice?.live
+        )
+          await event("LIVE_STARTED");
+        else await startRecording();
+      } else if (s.phase === "LIVE_DISCUSSION" && !live.current) {
+        const client = new LiveClient(
+          engine.current,
+          (next) => {
+            if (!state.current || next.revision >= state.current.revision) {
+              state.current = next;
+              setS(next);
+            }
+          },
+          setAvatarState,
+          (message) => {
+            setError(message);
+            setAvatarState("error");
+            live.current = null;
+            setTimeout(() => void refresh(), 700);
+          },
+        );
+        live.current = client;
+        setAvatarState("thinking");
+        client.connect({
+          sessionId: s.id,
+          token: credentials!.token,
+          deviceId: device,
+          epoch: s.epoch,
+        });
+      }
+    };
+    auto.current = true;
+    void guard(advance).finally(() => {
+      auto.current = false;
+    });
+  }, [
+    s?.phase,
+    s?.epoch,
+    s?.revision,
+    image,
+    audioReady,
+    busy,
+    preparing,
+    error,
+    automatic,
+  ]);
   const isImageGate = s?.phase === "WAIT_IMAGE" || s?.phase === "WAIT_READY";
   const finished = s?.phase === "FINISHED";
   const title =
@@ -557,7 +853,7 @@ function App() {
     if (!s) return null;
     return (
       <>
-        {isImageGate && (
+        {isImageGate && !automatic && (
           <button
             className="primary"
             disabled={busy || s.phase !== "WAIT_READY" || !image}
@@ -574,7 +870,7 @@ function App() {
             我能看到图片 <Icon name="arrow" />
           </button>
         )}
-        {isPrompt && (
+        {isPrompt && !automatic && (
           <button
             className="primary"
             disabled={busy}
@@ -584,7 +880,7 @@ function App() {
             {s.phase === "PARTNER_PLAYING" ? "播放回应" : "播放题目"}
           </button>
         )}
-        {s.phase === "AWAITING_ANSWER" && (
+        {s.phase === "AWAITING_ANSWER" && !automatic && (
           <button
             className="primary"
             disabled={busy}
@@ -666,17 +962,52 @@ function App() {
           <button
             className="primary"
             disabled={busy}
-            onClick={() => guard(() => event("RESUME"))}
+            onClick={() =>
+              guard(async () => {
+                await engine.current.unlock();
+                setAudioReady(true);
+                await event("RESUME");
+              })
+            }
           >
             <Icon name="play" />
             继续练习
+          </button>
+        )}
+        {automatic && !audioReady && s.phase !== "PAUSED" && (
+          <button
+            className="primary"
+            onClick={() =>
+              guard(async () => {
+                await engine.current.unlock();
+                setAudioReady(true);
+              })
+            }
+          >
+            恢复声音
+          </button>
+        )}
+        {s.phase === "LIVE_DISCUSSION" && (
+          <button
+            className="quiet-button"
+            onClick={() => live.current?.endTurn()}
+          >
+            说完了
           </button>
         )}
         {s.allowed.includes("DISCUSSION_END_REQUESTED") && (
           <button
             className="outline-button"
             disabled={busy}
-            onClick={() => guard(() => event("DISCUSSION_END_REQUESTED"))}
+            onClick={() =>
+              guard(async () => {
+                if (live.current)
+                  await live.current.transition("DISCUSSION_END_REQUESTED");
+                else await event("DISCUSSION_END_REQUESTED");
+                live.current = null;
+                engine.current.releaseMicrophone();
+              })
+            }
           >
             结束讨论
           </button>
@@ -697,6 +1028,24 @@ function App() {
           </span>
         </div>
         <div className="header-tools">
+          <button
+            className="quiet-button"
+            disabled={busy}
+            onClick={() =>
+              void guard(async () => {
+                if (
+                  state.current &&
+                  !["FINISHED", "PAUSED"].includes(state.current.phase)
+                )
+                  await pause();
+                stopPlayback();
+                setAudio(null);
+                location.hash = "/records";
+              })
+            }
+          >
+            练习记录
+          </button>
           <span className="build-status">
             <span />
             {s?.provider?.mode === "api"
@@ -719,7 +1068,16 @@ function App() {
       {error && (
         <div role="alert" className="error">
           <span>{error}</span>
-          <button className="quiet-button" onClick={() => guard(refresh)}>
+          <button
+            className="quiet-button"
+            onClick={() =>
+              guard(async () => {
+                await engine.current.unlock();
+                setAudioReady(true);
+                await refresh();
+              })
+            }
+          >
             <Icon name="reload" />
             重新连接
           </button>
@@ -769,7 +1127,10 @@ function App() {
                   name="practice-part"
                   value="0"
                   checked={part === "0"}
-                  onChange={() => setPart("0")}
+                  onChange={() => {
+                    setPart("0");
+                    setPart2Seconds(60);
+                  }}
                 />
                 <span>
                   <strong>完整练习</strong>
@@ -786,7 +1147,10 @@ function App() {
                       name="practice-part"
                       value={p.id}
                       checked={part === String(p.id)}
-                      onChange={() => setPart(String(p.id))}
+                      onChange={() => {
+                        setPart(String(p.id));
+                        setPart2Seconds(180);
+                      }}
                     />
                     <span>
                       <span className="part-number">0{p.id}</span>
@@ -796,6 +1160,19 @@ function App() {
                 ))}
               </div>
             </fieldset>
+            {(part === "0" || part === "2") && (
+              <label className="part2-time-setting">
+                图片描述时长
+                <select
+                  value={part2Seconds}
+                  onChange={(e) => setPart2Seconds(Number(e.target.value))}
+                >
+                  <option value={60}>1 分钟（考试时长）</option>
+                  <option value={120}>2 分钟</option>
+                  <option value={180}>3 分钟</option>
+                </select>
+              </label>
+            )}
             <fieldset className="input-mode">
               <legend className="sr-only">回答方式</legend>
               {[
@@ -818,6 +1195,14 @@ function App() {
             </fieldset>
             <details className="setup-options">
               <summary>更多设置</summary>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={assisted}
+                  onChange={(e) => setAssisted(e.target.checked)}
+                />
+                辅助练习（字幕与手动轮次）
+              </label>
               {(part === "0" || part === "2") && (
                 <fieldset className="picture-choice">
                   <legend>Part 2 图片</legend>
@@ -876,7 +1261,7 @@ function App() {
                 ) : !demo &&
                   (!providerSettings.transcription.enabled ||
                     !providerSettings.transcription.hasKey) ? (
-                  <p>录音练习需要在 API 设置中启用 OpenAI 转写并配置密钥。</p>
+                  <p>请在 API 设置中配置所选录音转写服务。</p>
                 ) : (
                   <>
                     <p>
@@ -898,7 +1283,7 @@ function App() {
                             setAdultDataConfirmed(e.target.checked)
                           }
                         />
-                        本次为成人测试；录音发往 OpenAI，转写文字发往所选服务
+                        本次为成人测试；录音与文字发往已配置的转写和对话服务
                       </label>
                     )}
                   </>
@@ -928,9 +1313,10 @@ function App() {
               }
               onClick={() => guard(beginPractice)}
             >
-              {busy ? "正在准备…" : "开始练习"}
+              {busy ? "正在准备…" : assisted || demo ? "开始练习" : "开始模拟"}
               <Icon name="arrow" />
             </button>
+            <p className="settings-note">考官与搭档为 AI 虚拟角色。</p>
           </section>
         </div>
       ) : (
@@ -1000,6 +1386,15 @@ function App() {
               <button className="primary" onClick={newPractice}>
                 再练一次
                 <Icon name="arrow" />
+              </button>
+              <button
+                className="outline-button"
+                onClick={() => {
+                  setAudio(null);
+                  location.hash = `/records/${s.id}`;
+                }}
+              >
+                查看记录与导出录音
               </button>
             </section>
           ) : (
@@ -1071,7 +1466,27 @@ function App() {
                         "dialogue-pane" + (isPrompt ? " has-prompt" : "")
                       }
                     >
-                      {isPrompt ? (
+                      {!demo && !assisted ? (
+                        <ExamAvatar
+                          role={
+                            s.phase === "PARTNER_PLAYING" ||
+                            s.phase === "LIVE_DISCUSSION" ||
+                            s.phase === "PARTNER_PENDING"
+                              ? "partner"
+                              : "examiner"
+                          }
+                          state={
+                            s.phase === "PAUSED"
+                              ? "paused"
+                              : error
+                                ? "error"
+                                : preparing
+                                  ? "thinking"
+                                  : avatarState
+                          }
+                          level={level}
+                        />
+                      ) : isPrompt ? (
                         <>
                           <span className="speaker-label">
                             {s.phase === "PARTNER_PLAYING"
@@ -1133,6 +1548,23 @@ function App() {
                           {status}
                         </p>
                       )}
+                      {!demo &&
+                        s.part === 2 &&
+                        s.phase === "RECORDING" &&
+                        recordingLive && (
+                          <div className="answer-timer">
+                            <span role="timer" aria-label="本段回答用时">
+                              {Math.floor(answerSeconds / 60)}:
+                              {String(answerSeconds % 60).padStart(2, "0")}
+                            </span>
+                            <span> / {part2Limit / 60}:00</span>
+                            <p>
+                              {answerClockStart === null
+                                ? "开口后开始计时"
+                                : "说完可提前提交，到时自动提交"}
+                            </p>
+                          </div>
+                        )}
                     </div>
                   </div>
                   <div className="practice-controls">
@@ -1148,7 +1580,7 @@ function App() {
                           重载图片
                         </button>
                       )}
-                      {isPrompt && (
+                      {isPrompt && (assisted || demo || !automatic) && (
                         <details className="action-menu" key={s.utteranceId}>
                           <summary>改用文字</summary>
                           <div className="menu-content">
@@ -1158,7 +1590,7 @@ function App() {
                               onClick={() =>
                                 guard(() => {
                                   stopPlayback();
-                                  return event("PLAYBACK_COMPLETED", {
+                                  return event("TEXT_ACKNOWLEDGED", {
                                     utteranceId: s.utteranceId,
                                   });
                                 })
@@ -1234,73 +1666,191 @@ function App() {
               request={api}
             />
           )}
-          <details
-            className="records-panel"
-            key={finished ? "finished-records" : "practice-records"}
-            open={finished}
-          >
-            <summary>
-              <span>回答与回听</span>
-              <span className="record-count">{s.turns.length}</span>
-            </summary>
-            {audio && <audio controls src={audio} />}
-            {!s.turns.length && (
-              <p className="empty-records">回答后会保存在这里。</p>
-            )}
-            {s.turns.map((t, i) => (
-              <div className="turn-row" key={t.id + "-" + i}>
-                <div className="turn-label">
-                  <span className="turn-number">
-                    {String(i + 1).padStart(2, "0")}
-                  </span>
-                  <span>
-                    {t.excluded
-                      ? "已排除"
-                      : t.status === "skipped"
-                        ? "已跳过"
-                        : t.synthetic
-                          ? "演示回答"
-                          : "已存于本机"}
-                  </span>
-                </div>
-                <div className="turn-actions">
-                  {!t.synthetic &&
-                    t.recordingIds.map((r, j) => (
-                      <button
-                        className="quiet-button"
-                        key={r}
-                        onClick={() => guard(() => replay(r))}
-                      >
-                        <Icon name="play" />
-                        {t.recordingIds.length > 1 ? "片段 " + (j + 1) : "回听"}
-                      </button>
-                    ))}
-                  {!t.excluded && t.status === "answered" && (
+          {(finished || assisted || demo) && (
+            <section className="conversation-log">
+              <div className="log-heading">
+                <h2>对话记录</h2>
+                <button
+                  className="quiet-button"
+                  onClick={() =>
+                    guard(async () => {
+                      const messages: ConversationMessage[] = await api(
+                        `/api/sessions/${s.id}/messages`,
+                      );
+                      const content = messages
+                        .map(
+                          (m) =>
+                            `## ${{ examiner: "考官", candidate: "我", partner: "搭档" }[m.role]} · Part ${m.part}\n\n${m.text || "（转写尚未取得）"}\n\n状态：${m.status}\n`,
+                        )
+                        .join("\n");
+                      const url = URL.createObjectURL(
+                        new Blob([content], {
+                          type: "text/markdown;charset=utf-8",
+                        }),
+                      );
+                      const link = document.createElement("a");
+                      link.href = url;
+                      link.download = "PET对话记录.md";
+                      link.click();
+                      URL.revokeObjectURL(url);
+                    })
+                  }
+                >
+                  导出记录
+                </button>
+              </div>
+              {(s.messages ?? []).map((m) => (
+                <article
+                  key={m.id}
+                  className={`conversation-message ${m.role}`}
+                >
+                  <div>
+                    <strong>
+                      {
+                        { examiner: "考官", candidate: "我", partner: "搭档" }[
+                          m.role
+                        ]
+                      }
+                    </strong>
+                    <span>
+                      Part {m.part}
+                      {m.status === "interrupted"
+                        ? " · 已中断"
+                        : m.status === "text-acknowledged"
+                          ? " · 文字确认"
+                          : m.status === "prepared"
+                            ? " · 未确认播放完成"
+                            : ""}
+                    </span>
+                  </div>
+                  <p>{m.text || "转写尚未取得，录音可在下方回听。"}</p>
+                  {m.transcription === "pending" && (
+                    <small>正在从录音核对转写…</small>
+                  )}
+                  {m.transcription === "failed" && (
+                    <small>
+                      实时转写未核对；请回听原录音，此段不用于反馈。
+                    </small>
+                  )}
+                  {m.audioId && (
                     <button
-                      className="quiet-button subtle"
+                      className="quiet-button"
                       onClick={() =>
-                        guard(async () =>
-                          setS(
-                            await api("/api/sessions/" + s.id + "/exclude", {
-                              turnId: t.id,
-                            }),
+                        guard(() =>
+                          replay(
+                            `message:${m.id}`,
+                            `/api/sessions/${s.id}/messages/${encodeURIComponent(m.id)}/audio`,
                           ),
                         )
                       }
                     >
-                      排除
+                      <Icon name="play" />
+                      回听
                     </button>
                   )}
+                  {audio?.target === `message:${m.id}` && (
+                    <audio
+                      className="inline-replay"
+                      key={audio.target}
+                      controls
+                      src={audio.url}
+                      aria-label={`${{ examiner: "考官", candidate: "我的回答", partner: "搭档" }[m.role]} · Part ${m.part} 回听`}
+                    />
+                  )}
+                </article>
+              ))}
+            </section>
+          )}
+          {(finished || assisted || demo) && (
+            <details
+              className="records-panel"
+              key={finished ? "finished-records" : "practice-records"}
+              open={finished}
+            >
+              <summary>
+                <span>回答与回听</span>
+                <span className="record-count">{s.turns.length}</span>
+              </summary>
+              {!s.turns.length && (
+                <p className="empty-records">回答后会保存在这里。</p>
+              )}
+              {s.turns.map((t, i) => (
+                <div className="turn-row" key={t.id + "-" + i}>
+                  <div className="turn-label">
+                    <span className="turn-number">
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+                    <span>
+                      {t.excluded
+                        ? "已排除"
+                        : t.status === "skipped"
+                          ? "已跳过"
+                          : t.synthetic
+                            ? "演示回答"
+                            : "已存于本机"}
+                    </span>
+                  </div>
+                  <div className="turn-actions">
+                    {!t.synthetic &&
+                      t.recordingIds.map((r, j) => (
+                        <button
+                          className="quiet-button"
+                          key={r}
+                          onClick={() =>
+                            guard(() =>
+                              replay(
+                                `recording:${r}`,
+                                `/api/recordings/${r}/audio`,
+                              ),
+                            )
+                          }
+                          aria-pressed={audio?.target === `recording:${r}`}
+                        >
+                          <Icon name="play" />
+                          {t.recordingIds.length > 1
+                            ? "片段 " + (j + 1)
+                            : "回听"}
+                        </button>
+                      ))}
+                    {!t.excluded && t.status === "answered" && (
+                      <button
+                        className="quiet-button subtle"
+                        onClick={() =>
+                          guard(async () =>
+                            setS(
+                              await api("/api/sessions/" + s.id + "/exclude", {
+                                turnId: t.id,
+                              }),
+                            ),
+                          )
+                        }
+                      >
+                        排除
+                      </button>
+                    )}
+                  </div>
+                  {audio &&
+                    t.recordingIds.some(
+                      (r) => audio.target === `recording:${r}`,
+                    ) && (
+                      <audio
+                        className="inline-replay"
+                        key={audio.target}
+                        controls
+                        src={audio.url}
+                        aria-label={`第 ${i + 1} 条回答回听${t.recordingIds.length > 1 ? `，片段 ${t.recordingIds.findIndex((r) => audio.target === `recording:${r}`) + 1}` : ""}`}
+                      />
+                    )}
+                  {t.text && !t.synthetic && (
+                    <details className="turn-transcript">
+                      <summary>查看自动转写</summary>
+                      <p>{t.text}</p>
+                    </details>
+                  )}
                 </div>
-                {t.text && !t.synthetic && (
-                  <details className="turn-transcript">
-                    <summary>查看自动转写</summary>
-                    <p>{t.text}</p>
-                  </details>
-                )}
-              </div>
-            ))}
-          </details>
+              ))}
+            </details>
+          )}
           <details className="parent-tools">
             <summary>家长管理</summary>
             <div className="parent-content">
@@ -1400,7 +1950,25 @@ async function retryChunks(recording: string) {
       },
     );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+function AppRouter() {
+  const [route, setRoute] = useState(location.hash);
+  useEffect(() => {
+    const changed = () => setRoute(location.hash);
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
+  if (route === "#/records" || route.startsWith("#/records/")) {
+    let id: string | undefined;
+    try {
+      id = decodeURIComponent(route.slice("#/records/".length)) || undefined;
+    } catch {
+      return <RecordsPage />;
+    }
+    return <RecordsPage id={route === "#/records" ? undefined : id} />;
+  }
+  return <App />;
+}
+createRoot(document.getElementById("root")!).render(<AppRouter />);
 async function clearAudioCache(recording?: string) {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const r = indexedDB.open("pet-audio-drafts", 1);

@@ -166,11 +166,12 @@ export async function requestJson(
     throw new ProviderError("PROVIDER_INVALID_OUTPUT");
   }
 }
-async function boundedFetch(
+export async function boundedFetch(
   url: string,
   init: RequestInit,
   fetcher: Fetcher,
   timeout: number,
+  maxBytes = 256_000,
 ): Promise<Record<string, unknown>> {
   try {
     const response = await fetcher(url, {
@@ -195,7 +196,7 @@ async function boundedFetch(
       const r = await reader.read();
       if (r.done) break;
       size += r.value.length;
-      if (size > 256_000) {
+      if (size > maxBytes) {
         await reader.cancel();
         throw new ProviderError("PROVIDER_OUTPUT_TOO_LARGE");
       }
@@ -222,6 +223,7 @@ export async function generatePartner(
     options: string[];
     turns: { id: string; text: string }[];
     previousPartnerText?: string;
+    conversation?: { role: string; text: string }[];
   },
   fetcher?: Fetcher,
 ) {
