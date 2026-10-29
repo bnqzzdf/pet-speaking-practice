@@ -9,6 +9,8 @@ import { AudioEngine } from "./audio/engine";
 import { VoiceGate } from "./audio/voice-gate";
 import { LiveClient } from "./audio/live-client";
 import { ExamAvatar } from "./components/ExamAvatar";
+import { AvatarSettingsDialog } from "./components/AvatarSettingsDialog";
+import { loadAvatarPreferences } from "./components/avatar-preferences";
 import { RecordsPage } from "./records-page";
 import { LibraryPage } from "./library-page";
 import { PracticeSelector } from "./practice-selector";
@@ -137,6 +139,10 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
   const [providerSettings, setProviderSettings] =
     useState<ProviderSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [avatarSettingsOpen, setAvatarSettingsOpen] = useState(false);
+  const [avatarPreferences, setAvatarPreferences] = useState(
+    loadAvatarPreferences,
+  );
   const [speechCheck, setSpeechCheck] = useState<
     (SpeechPlan & { contentVersion: string; configVersion: number }) | null
   >(null);
@@ -1140,6 +1146,11 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
     );
   }
 
+  const currentAvatarRole =
+    s &&
+    ["PARTNER_PLAYING", "LIVE_DISCUSSION", "PARTNER_PENDING"].includes(s.phase)
+      ? "partner"
+      : "examiner";
   return (
     <main className={s ? "app-shell in-session" : "app-shell"}>
       <header className="site-header">
@@ -1194,6 +1205,15 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
               ? providerNames[s.provider.id]
               : "本机练习"}
           </span>
+          <button
+            className="quiet-button"
+            disabled={
+              busy || (!!s && !["FINISHED", "PAUSED"].includes(s.phase))
+            }
+            onClick={() => setAvatarSettingsOpen(true)}
+          >
+            虚拟形象
+          </button>
           <button
             className="quiet-button"
             disabled={
@@ -1656,13 +1676,10 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
                     >
                       {!demo && !assisted ? (
                         <ExamAvatar
-                          role={
-                            s.phase === "PARTNER_PLAYING" ||
-                            s.phase === "LIVE_DISCUSSION" ||
-                            s.phase === "PARTNER_PENDING"
-                              ? "partner"
-                              : "examiner"
-                          }
+                          key={currentAvatarRole}
+                          choice={avatarPreferences[currentAvatarRole]}
+                          motion={avatarPreferences.motion}
+                          role={currentAvatarRole}
                           state={
                             s.phase === "PAUSED"
                               ? "paused"
@@ -2088,6 +2105,13 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
           request={api}
           onSaved={setProviderSettings}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      {avatarSettingsOpen && (
+        <AvatarSettingsDialog
+          initial={avatarPreferences}
+          onSaved={setAvatarPreferences}
+          onClose={() => setAvatarSettingsOpen(false)}
         />
       )}
     </main>

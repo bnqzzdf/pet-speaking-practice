@@ -97,16 +97,14 @@ const service: Service = new Service(
 );
 // Keep all four production phases but shorten the private fixture's question count.
 for (const p of service.packs.filter((p) => !p.singlePart)) {
-  service.db
-    .prepare("UPDATE library_sets SET data=? WHERE id=?")
-    .run(
-      JSON.stringify({
-        ...p,
-        p1: [{ ...p.p1[0], followup: null }],
-        p4: [{ ...p.p4[0], followup: null }],
-      }),
-      p.id,
-    );
+  service.db.prepare("UPDATE library_sets SET data=? WHERE id=?").run(
+    JSON.stringify({
+      ...p,
+      p1: [{ ...p.p1[0], followup: null }],
+      p4: [{ ...p.p4[0], followup: null }],
+    }),
+    p.id,
+  );
 }
 function current() {
   const r = service.db
@@ -241,6 +239,46 @@ page.on("response", async (response) => {
 });
 try {
   await page.goto("http://127.0.0.1:5173");
+  const layeredAvatar = process.argv.includes("--layered-avatar");
+  if (layeredAvatar) {
+    await page.getByRole("button", { name: "虚拟形象", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "虚拟形象" });
+    await dialog.getByText("可动嘴形象包", { exact: true }).click();
+    const download = page.waitForEvent("download");
+    await dialog.getByRole("button", { name: "下载模板", exact: true }).click();
+    const template = "output/gemini-browser/avatar-template.zip";
+    await (await download).saveAs(template);
+    for (const role of ["考官", "搭档"]) {
+      await dialog.getByRole("button", { name: role, exact: true }).click();
+      await dialog
+        .getByLabel("导入可动嘴形象包", { exact: true })
+        .setInputFiles(template);
+      await expect(
+        dialog.getByRole("button", { name: "保存形象" }),
+      ).toBeEnabled();
+      await expect(
+        dialog.getByRole("img", { name: "薄荷机器人" }),
+      ).toBeVisible();
+    }
+    await dialog.getByRole("button", { name: "保存形象" }).click();
+    await page.evaluate(() => {
+      new MutationObserver((changes) => {
+        for (const change of changes) {
+          const target = change.target as Element;
+          if (
+            target.matches('.layered-mouth [data-pose="closed"]') &&
+            Number(target.getAttribute("opacity")) < 0.99 &&
+            target.closest(".exam-avatar.speaking")
+          )
+            document.documentElement.dataset.layeredSpeechSeen = "true";
+        }
+      }).observe(document.body, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["opacity"],
+      });
+    });
+  }
   await page.getByRole("checkbox", { name: /本次为成人测试/ }).check();
   await page.getByRole("button", { name: "开始模拟" }).click();
   await page.getByRole("button", { name: "准备并开始", exact: true }).click();
@@ -248,6 +286,18 @@ try {
     .poll(() => current()?.phase, { timeout: 15000 })
     .toBe("RECORDING");
   await expect(page.locator(".exam-avatar")).toBeVisible();
+  if (layeredAvatar) {
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-layered-speech-seen",
+      "true",
+    );
+    await expect(
+      page.locator('.exam-avatar .layered-mouth [data-pose="closed"]'),
+    ).toHaveAttribute("opacity", "1");
+    console.log(
+      "PASS: imported avatar follows real output audio and closes when listening",
+    );
+  }
   await expect(page.locator(".prompt-text")).toHaveCount(0);
   await expect(page.locator(".conversation-log")).toHaveCount(0);
   await expect(
@@ -309,6 +359,10 @@ try {
   await page.getByRole("button", { name: "继续练习", exact: true }).click();
   await expect.poll(() => current()?.phase).toBe("LIVE_DISCUSSION");
   await expect(page.locator(".exam-avatar.listening")).toBeVisible();
+  if (layeredAvatar)
+    await expect(
+      page.locator('.exam-avatar .layered-mouth [data-pose="closed"]'),
+    ).toHaveAttribute("opacity", "1");
   await page.getByRole("button", { name: "结束讨论", exact: true }).click();
   await page.getByRole("button", { name: "进入 Part 4" }).click();
   console.log(
