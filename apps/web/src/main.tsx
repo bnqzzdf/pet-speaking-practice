@@ -10,6 +10,12 @@ import { VoiceGate } from "./audio/voice-gate";
 import { LiveClient } from "./audio/live-client";
 import { ExamAvatar } from "./components/ExamAvatar";
 import { RecordsPage } from "./records-page";
+import { LibraryPage } from "./library-page";
+import { libraryRequest } from "./library-api";
+import type {
+  SpeechPlan,
+  SpeechJob,
+} from "../../../packages/api-contracts/library";
 import type {
   LockedProvider,
   PartnerJobView,
@@ -95,12 +101,14 @@ async function bytesHash(blob: Blob) {
     .map((x) => x.toString(16).padStart(2, "0"))
     .join("");
 }
-function App() {
+function App({ selection }: { selection?: { id: string; part: string } }) {
   const [s, setS] = useState<View | null>(null),
-    [sets, setSets] = useState<{ id: string; title: string }[]>([]),
-    [setId, setSetId] = useState("SET-00"),
-    [part, setPart] = useState("0"),
-    [part2Seconds, setPart2Seconds] = useState(60),
+    [sets, setSets] = useState<
+      { id: string; title: string; singlePart?: 2 | 3 }[]
+    >([]),
+    [setId, setSetId] = useState(selection?.id ?? "SET-00"),
+    [part, setPart] = useState(selection?.part ?? "0"),
+    [part2Seconds, setPart2Seconds] = useState(selection ? 180 : 60),
     [side, setSide] = useState("A"),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -126,7 +134,22 @@ function App() {
   const [providerSettings, setProviderSettings] =
     useState<ProviderSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [speechCheck, setSpeechCheck] = useState<
+    (SpeechPlan & { contentVersion: string; configVersion: number }) | null
+  >(null);
+  const [speechJobId, setSpeechJobId] = useState("");
+  const prepareCancelled = useRef(false);
+  const independentPart = sets.find((p) => p.id === setId)?.singlePart;
   const [providerMode, setProviderMode] = useState<"demo" | "api">("api");
+  useEffect(() => {
+    setSpeechCheck(null);
+  }, [setId, part, side, providerMode, providerSettings?.configVersion]);
+  useEffect(() => {
+    if (sets.length && !sets.some((p) => p.id === setId)) {
+      setSetId(sets[0].id);
+      setPart(String(sets[0].singlePart ?? 0));
+    }
+  }, [sets, setId]);
   const [adultDataConfirmed, setAdultDataConfirmed] = useState(false);
   const [recordingLive, setRecordingLive] = useState(false);
   const [audioReady, setAudioReady] = useState(false),
@@ -293,6 +316,7 @@ function App() {
     document.addEventListener("visibilitychange", handler);
     return () => {
       document.removeEventListener("visibilitychange", handler);
+      prepareCancelled.current = true;
       clearTimeout(answerDeadline.current);
       stopPlayback();
       live.current?.close();
@@ -620,11 +644,10 @@ function App() {
     if (request !== replayRequest.current) return;
     setAudio({ target, url: URL.createObjectURL(blob) });
   }
-  async function beginPractice() {
+  async function beginPractice(prepare = false) {
     await engine.current.unlock();
     setAudioReady(true);
-    if (!demo) await engine.current.microphone();
-    const x = await api("/api/sessions", {
+    const setup = {
       setId,
       deviceId: device,
       mode: part === "0" ? "full" : "single",
@@ -634,27 +657,103 @@ function App() {
       syntheticMode: demo,
       providerMode,
       adultDataConfirmed,
-    });
+    };
+    const voice =
+      providerMode === "api" &&
+      providerSettings?.selectedProvider === "gemini" &&
+      providerSettings.voice.enabled;
+    let checked: typeof speechCheck = null;
+    if (voice) {
+      const scope = {
+        practice: true,
+        setId,
+        mode: setup.mode,
+        part: setup.part,
+        side,
+      };
+      checked = await libraryRequest("/speech/plan", scope);
+      if (checked!.missing) {
+        if (!prepare) {
+          setSpeechCheck(checked);
+          return;
+        }
+        if (
+          !speechCheck ||
+          speechCheck.contentVersion !== checked!.contentVersion ||
+          speechCheck.configVersion !== checked!.configVersion ||
+          JSON.stringify(speechCheck.items.map((i) => i.key)) !==
+            JSON.stringify(checked!.items.map((i) => i.key))
+        ) {
+          setSpeechCheck(checked);
+          throw Error("题目或声音配置已更新，请核对后重新准备。");
+        }
+        prepareCancelled.current = false;
+        setPreparing(true);
+        try {
+          let job: SpeechJob = await libraryRequest("/speech/jobs", {
+            ...scope,
+            keys: checked!.items.map((i) => i.key),
+            contentVersion: checked!.contentVersion,
+            configVersion: checked!.configVersion,
+            requestId: crypto.randomUUID(),
+          });
+          setSpeechJobId(job.id);
+          while (["queued", "running"].includes(job.status)) {
+            if (prepareCancelled.current) {
+              await libraryRequest(`/speech/jobs/${job.id}/cancel`, {});
+              return;
+            }
+            setStatus(
+              `正在准备考官声音 ${job.items.filter((i) => i.status === "ready").length}/${job.items.length}`,
+            );
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            job = await libraryRequest(`/speech/jobs/${job.id}`);
+          }
+          if (prepareCancelled.current || job.status === "cancelled") return;
+          if (job.status !== "completed")
+            throw Error("部分声音生成失败，可在题库查看并重试。");
+          const next: NonNullable<typeof speechCheck> = await libraryRequest(
+            "/speech/plan",
+            scope,
+          );
+          if (
+            next.contentVersion !== checked!.contentVersion ||
+            next.configVersion !== checked!.configVersion
+          ) {
+            setSpeechCheck(next);
+            throw Error("准备期间题目或声音配置已更新，请重新检查。");
+          }
+          checked = next;
+        } finally {
+          setPreparing(false);
+          setSpeechJobId("");
+          setStatus("");
+        }
+      }
+    }
+    if (!demo) await engine.current.microphone();
+    let x;
+    try {
+      x = await api("/api/sessions", {
+        ...setup,
+        ...(checked
+          ? {
+              contentVersion: checked.contentVersion,
+              configVersion: checked.configVersion,
+              requirePrepared: true,
+            }
+          : {}),
+      });
+    } catch (e) {
+      engine.current.releaseMicrophone();
+      throw e;
+    }
     credentials = { id: x.state.id, token: x.token };
     localStorage.petSession = JSON.stringify(credentials);
     setStatus("");
     setS(x.state);
     state.current = x.state;
-    if (x.state.provider?.voice?.enabled) {
-      setPreparing(true);
-      try {
-        const manifest = await api(
-          `/api/sessions/${x.state.id}/speech/manifest`,
-        );
-        for (let i = 0; i < manifest.count; i++) {
-          setStatus(`正在准备考官声音 ${i + 1}/${manifest.count}`);
-          await api(`/api/sessions/${x.state.id}/speech/prepare`, { index: i });
-        }
-      } finally {
-        setPreparing(false);
-        setStatus("");
-      }
-    }
+    setSpeechCheck(null);
   }
   async function checkMicrophone() {
     const st = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1040,6 +1139,24 @@ function App() {
                   await pause();
                 stopPlayback();
                 setAudio(null);
+                location.hash = "/library";
+              })
+            }
+          >
+            题库
+          </button>
+          <button
+            className="quiet-button"
+            disabled={busy}
+            onClick={() =>
+              void guard(async () => {
+                if (
+                  state.current &&
+                  !["FINISHED", "PAUSED"].includes(state.current.phase)
+                )
+                  await pause();
+                stopPlayback();
+                setAudio(null);
                 location.hash = "/records";
               })
             }
@@ -1110,7 +1227,13 @@ function App() {
             <select
               id="set-select"
               value={setId}
-              onChange={(e) => setSetId(e.target.value)}
+              disabled={busy}
+              onChange={(e) => {
+                setSetId(e.target.value);
+                const selected = sets.find((p) => p.id === e.target.value);
+                setPart(String(selected?.singlePart ?? 0));
+                setPart2Seconds(selected?.singlePart ? 180 : 60);
+              }}
             >
               {!sets.length && <option value="SET-00">正在加载…</option>}
               {sets.map((x) => (
@@ -1119,45 +1242,49 @@ function App() {
                 </option>
               ))}
             </select>
-            <fieldset className="scope-picker">
+            <fieldset className="scope-picker" disabled={busy}>
               <legend className="sr-only">练习范围</legend>
-              <label className="scope-option scope-all">
-                <input
-                  type="radio"
-                  name="practice-part"
-                  value="0"
-                  checked={part === "0"}
-                  onChange={() => {
-                    setPart("0");
-                    setPart2Seconds(60);
-                  }}
-                />
-                <span>
-                  <strong>完整练习</strong>
-                  <span className="scope-check">
-                    <Icon name="check" />
-                  </span>
-                </span>
-              </label>
-              <div className="part-grid">
-                {parts.map((p) => (
-                  <label className="scope-option" key={p.id}>
-                    <input
-                      type="radio"
-                      name="practice-part"
-                      value={p.id}
-                      checked={part === String(p.id)}
-                      onChange={() => {
-                        setPart(String(p.id));
-                        setPart2Seconds(180);
-                      }}
-                    />
-                    <span>
-                      <span className="part-number">0{p.id}</span>
-                      <strong>{p.title}</strong>
+              {!independentPart && (
+                <label className="scope-option scope-all">
+                  <input
+                    type="radio"
+                    name="practice-part"
+                    value="0"
+                    checked={part === "0"}
+                    onChange={() => {
+                      setPart("0");
+                      setPart2Seconds(60);
+                    }}
+                  />
+                  <span>
+                    <strong>完整练习</strong>
+                    <span className="scope-check">
+                      <Icon name="check" />
                     </span>
-                  </label>
-                ))}
+                  </span>
+                </label>
+              )}
+              <div className="part-grid">
+                {parts
+                  .filter((p) => !independentPart || p.id === independentPart)
+                  .map((p) => (
+                    <label className="scope-option" key={p.id}>
+                      <input
+                        type="radio"
+                        name="practice-part"
+                        value={p.id}
+                        checked={part === String(p.id)}
+                        onChange={() => {
+                          setPart(String(p.id));
+                          setPart2Seconds(180);
+                        }}
+                      />
+                      <span>
+                        <span className="part-number">0{p.id}</span>
+                        <strong>{p.title}</strong>
+                      </span>
+                    </label>
+                  ))}
               </div>
             </fieldset>
             {(part === "0" || part === "2") && (
@@ -1203,7 +1330,7 @@ function App() {
                 />
                 辅助练习（字幕与手动轮次）
               </label>
-              {(part === "0" || part === "2") && (
+              {!independentPart && (part === "0" || part === "2") && (
                 <fieldset className="picture-choice">
                   <legend>Part 2 图片</legend>
                   {["A", "B"].map((v) => (
@@ -1295,27 +1422,81 @@ function App() {
                 {status}
               </p>
             )}
-            <button
-              className="primary start-button"
-              disabled={
-                busy ||
-                !sets.length ||
-                (providerMode === "api" &&
-                  (!providerSettings?.enabled ||
-                    !providerSettings.adultOrSyntheticOnly ||
-                    !providerSettings.hasKey[
-                      providerSettings.selectedProvider
-                    ] ||
-                    (!demo &&
-                      (!adultDataConfirmed ||
-                        !providerSettings.transcription.enabled ||
-                        !providerSettings.transcription.hasKey))))
-              }
-              onClick={() => guard(beginPractice)}
-            >
-              {busy ? "正在准备…" : assisted || demo ? "开始练习" : "开始模拟"}
-              <Icon name="arrow" />
-            </button>
+            {speechCheck && (
+              <div className="speech-preflight" role="status">
+                <p>
+                  有 {speechCheck.missing} 段语音未准备 ·{" "}
+                  {speechCheck.characters} 字符
+                </p>
+                <p>
+                  {speechCheck.profile.voice} · 使用 Gemini API 生成，已有{" "}
+                  {speechCheck.ready} 段可复用。
+                </p>
+                {preparing ? (
+                  <button
+                    className="quiet-button"
+                    onClick={() => {
+                      prepareCancelled.current = true;
+                      if (speechJobId)
+                        void libraryRequest(
+                          `/speech/jobs/${speechJobId}/cancel`,
+                          {},
+                        ).catch((e) => setError(e.message));
+                    }}
+                  >
+                    停止准备
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      onClick={() => guard(() => beginPractice(true))}
+                    >
+                      准备并开始
+                    </button>
+                    <button
+                      className="quiet-button"
+                      disabled={busy}
+                      onClick={() => {
+                        setProviderMode("demo");
+                        setDemo(true);
+                        setSpeechCheck(null);
+                      }}
+                    >
+                      改用文字演示
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            {!speechCheck && (
+              <button
+                className="primary start-button"
+                disabled={
+                  busy ||
+                  !sets.length ||
+                  (providerMode === "api" &&
+                    (!providerSettings?.enabled ||
+                      !providerSettings.adultOrSyntheticOnly ||
+                      !providerSettings.hasKey[
+                        providerSettings.selectedProvider
+                      ] ||
+                      (!demo &&
+                        (!adultDataConfirmed ||
+                          !providerSettings.transcription.enabled ||
+                          !providerSettings.transcription.hasKey))))
+                }
+                onClick={() => guard(() => beginPractice())}
+              >
+                {busy
+                  ? "正在准备…"
+                  : assisted || demo
+                    ? "开始练习"
+                    : "开始模拟"}
+                <Icon name="arrow" />
+              </button>
+            )}
             <p className="settings-note">考官与搭档为 AI 虚拟角色。</p>
           </section>
         </div>
@@ -1957,6 +2138,16 @@ function AppRouter() {
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
+  if (route === "#/library")
+    return (
+      <LibraryPage
+        onPractice={(id, part) => {
+          credentials = null;
+          localStorage.removeItem("petSession");
+          location.hash = `/practice?set=${encodeURIComponent(id)}&part=${part}`;
+        }}
+      />
+    );
   if (route === "#/records" || route.startsWith("#/records/")) {
     let id: string | undefined;
     try {
@@ -1966,7 +2157,19 @@ function AppRouter() {
     }
     return <RecordsPage id={route === "#/records" ? undefined : id} />;
   }
-  return <App />;
+  const params = new URLSearchParams(
+    route.startsWith("#/practice?") ? route.slice("#/practice?".length) : "",
+  );
+  return (
+    <App
+      key={route}
+      selection={
+        params.get("set")
+          ? { id: params.get("set")!, part: params.get("part") ?? "2" }
+          : undefined
+      }
+    />
+  );
 }
 createRoot(document.getElementById("root")!).render(<AppRouter />);
 async function clearAudioCache(recording?: string) {

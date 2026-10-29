@@ -1224,6 +1224,19 @@ audio {
   }
   .site-header {
     min-height: 82px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 16px 0;
+  }
+  .site-header .brand {
+    white-space: nowrap;
+  }
+  .site-header .header-tools {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .site-header .header-tools .quiet-button {
+    white-space: nowrap;
   }
   .brand {
     font-size: 21px;
@@ -1574,5 +1587,12 @@ audio {
   font-size: 24px;
   font-variant-numeric: tabular-nums;
 }
-.answer-timer > span + span { color: #737b70; font-size: 16px; }
-.answer-timer p { margin: 6px 0 0; font-size: 13px; color: #737b70; }
+.answer-timer > span + span {
+  color: #737b70;
+  font-size: 16px;
+}
+.answer-timer p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #737b70;
+}

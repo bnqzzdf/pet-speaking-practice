@@ -1,4 +1,3 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { strToU8, zipSync } from "fflate";
 import { audioToWav } from "../../packages/ai-adapters/audio-container.ts";
@@ -246,16 +245,20 @@ export class PracticeRecords {
         const card =
           part === 2 ? pack?.p2[s.cardId] : part === 3 ? pack?.p3 : undefined;
         if (!card || !/^[a-zA-Z0-9_-]+$/.test(card.id)) return { part };
-        const path = `content/private/images/${card.id}.jpg`;
-        if (!existsSync(path)) return { part, introduction: card.intro };
+        let image: { data: Buffer; mime: string };
+        try {
+          image = this.service.library.image(card);
+        } catch {
+          return { part, introduction: card.intro };
+        }
         const assetId = `image:${card.id}`;
         assets.push({
           id: assetId,
           kind: "image",
           part,
-          filename: `images/part${part}-${card.id}.jpg`,
-          mimeType: "image/jpeg",
-          bytes: statSync(path).size,
+          filename: `images/part${part}-${card.id}.${image.mime === "image/png" ? "png" : image.mime === "image/webp" ? "webp" : "jpg"}`,
+          mimeType: image.mime,
+          bytes: image.data.length,
           durationMs: null,
         });
         return { part, introduction: card.intro, imageAssetId: assetId };
@@ -290,7 +293,10 @@ export class PracticeRecords {
     const card = asset.id.slice(6);
     if (asset.kind !== "image" || !/^[a-zA-Z0-9_-]+$/.test(card))
       throw new DomainError("ASSET_UNAVAILABLE", 404);
-    return readFileSync(`content/private/images/${card}.jpg`);
+    const pack = this.service.pack(this.service.read(id));
+    const source = pack.p2[card] ?? (pack.p3.id === card ? pack.p3 : undefined);
+    if (!source) throw new DomainError("ASSET_UNAVAILABLE", 404);
+    return this.service.library.image(source).data;
   }
   async file(id: string, assetId: string, format: ExportFormat = "original") {
     const asset = this.detail(id).assets.find((a) => a.id === assetId);

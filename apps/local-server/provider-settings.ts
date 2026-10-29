@@ -320,6 +320,19 @@ export class ProviderSettingsStore {
       throw new ProviderError("VOICE_NOT_CONFIGURED");
     return { ...locked.voice, key: this.key("gemini") };
   }
+  speechProfile() {
+    return {
+      model: this.settings.voice.model,
+      voice: this.settings.voice.examiner,
+      style: "speech-v1" as const,
+    };
+  }
+  speechKey() {
+    this.assertEnabled();
+    if (!this.settings.voice.enabled || !this.key("gemini"))
+      throw new ProviderError("VOICE_NOT_CONFIGURED");
+    return this.key("gemini");
+  }
   stamp() {
     return this.generation;
   }

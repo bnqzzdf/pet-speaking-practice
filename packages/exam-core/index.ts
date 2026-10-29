@@ -8,16 +8,20 @@ export interface Question {
 export interface Card {
   id: string;
   intro: string;
-  asset: { sha256: string };
+  asset: { sha256: string; id?: string; mime?: string };
   source: string;
+  version?: number;
 }
 export interface SetPack {
   id: string;
   title: string;
   p1: Question[];
   p2: Record<string, Card>;
-  p3: Card & { options: string[] };
+  p3: Card & { options: string[]; situation?: string; goal?: string };
   p4: Question[];
+  p2Sides?: Partial<Record<"A" | "B", string>>;
+  singlePart?: 2 | 3;
+  version?: string;
 }
 export type Phase =
   | "WAIT_IMAGE"
@@ -96,8 +100,8 @@ export function createSession(
   const s: Session = {
     id,
     setId: pack.id,
-    contentVersion: "pet-local-0.1.0",
-    cardId: `P2-${pack.id.slice(-2)}${side}`,
+    contentVersion: pack.version ?? "pet-local-0.1.0",
+    cardId: pack.p2Sides?.[side] ?? `P2-${pack.id.slice(-2)}${side}`,
     mode,
     selectedPart: part,
     part: mode === "single" ? part : 1,

@@ -1,5 +1,5 @@
 import express from "express";
-import { readFileSync } from "node:fs";
+import { libraryRoutes } from "./library-http.ts";
 import { Service } from "./service.ts";
 import { DomainError, type Event } from "../../packages/exam-core/index.ts";
 import { ProviderError } from "../../packages/ai-adapters/providers.ts";
@@ -26,6 +26,7 @@ export function createApp(service: Service) {
     next();
   });
   app.use(express.json({ limit: "1mb" }));
+  app.use("/api/library", libraryRoutes(service));
   const records = new PracticeRecords(service);
   // This local, read-only library also covers old sessions whose browser token was lost.
   // A custom header prevents cross-origin forms, images and navigations from reading it.
@@ -80,7 +81,13 @@ export function createApp(service: Service) {
     }),
   );
   app.get("/api/sets", (_req, res) =>
-    res.json(service.packs.map((p) => ({ id: p.id, title: p.title }))),
+    res.json(
+      service.packs.map((p) => ({
+        id: p.id,
+        title: p.title,
+        singlePart: p.singlePart,
+      })),
+    ),
   );
   app.get("/api/provider-settings", (_req, res) =>
     res.json(service.providers.view()),
@@ -106,6 +113,8 @@ export function createApp(service: Service) {
           adultDataConfirmed: b.adultDataConfirmed === true,
         },
         b.part2Seconds,
+        b.contentVersion,
+        b.requirePrepared === true ? b.configVersion : undefined,
       ),
     );
   });
@@ -219,9 +228,8 @@ export function createApp(service: Service) {
       card = s.part === 2 ? p.p2[s.cardId] : s.part === 3 ? p.p3 : undefined;
     if (!card || card.id !== req.params.card)
       throw new DomainError("ASSET_UNAVAILABLE", 404);
-    res
-      .type("jpeg")
-      .send(readFileSync(`content/private/images/${card.id}.jpg`));
+    const image = service.library.image(card);
+    res.type(image.mime).send(image.data);
   });
   app.post("/api/sessions/:id/takeover", (req, res) => {
     if (typeof req.body.deviceId !== "string" || !req.body.deviceId)
@@ -287,15 +295,19 @@ export function createApp(service: Service) {
         .status(
           err instanceof DomainError
             ? err.status
-            : err instanceof ProviderError
-              ? 503
-              : 500,
+            : (err as { type?: string }).type === "entity.too.large"
+              ? 413
+              : err instanceof ProviderError
+                ? 503
+                : 500,
         )
         .json({
           error:
             err instanceof DomainError || err instanceof ProviderError
               ? err.code
-              : "INTERNAL_ERROR",
+              : (err as { type?: string }).type === "entity.too.large"
+                ? "IMAGE_SIZE_LIMIT"
+                : "INTERNAL_ERROR",
         });
     },
   );

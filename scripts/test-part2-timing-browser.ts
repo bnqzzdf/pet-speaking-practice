@@ -53,6 +53,11 @@ function current() {
     .get() as { id: string } | undefined;
   return row ? service.read(row.id) : undefined;
 }
+// Timing regression starts with a prepared examiner asset; library browser tests cover preparation.
+await service.conversations.render(
+  settings.speechProfile(),
+  service.packs.find((p) => p.id === "SET-00")!.p2["P2-00A"].intro,
+);
 const server = createApp(service).listen(0, "127.0.0.1");
 await once(server, "listening");
 const port = (server.address() as { port: number }).port;
@@ -80,7 +85,12 @@ const browser = await chromium.launch({
   ],
 });
 try {
-  for (const [seconds, manual] of [[180, true], [60, false], [120, false], [180, false]] as const) {
+  for (const [seconds, manual] of [
+    [180, true],
+    [60, false],
+    [120, false],
+    [180, false],
+  ] as const) {
     const context = await browser.newContext();
     const page = await context.newPage();
     const errors: string[] = [];

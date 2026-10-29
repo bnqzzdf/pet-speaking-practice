@@ -247,7 +247,7 @@ export function attachLive(
               liveSetup(
                 config.liveModel,
                 config.partner,
-                p.intro,
+                [p.situation || p.intro, p.goal].filter(Boolean).join("\n"),
                 p.options,
                 history.length > 0,
               ),

@@ -14,3 +14,8 @@ const server = app.listen(8787, "127.0.0.1", () =>
   console.log("PET local service: http://127.0.0.1:8787"),
 );
 attachLive(server, service);
+setInterval(() => {
+  void service.speechJobs
+    .tick()
+    .catch(() => console.error("SPEECH_JOB_RUN_FAILED"));
+}, 500).unref();

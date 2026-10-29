@@ -1,4 +1,19 @@
 const messages: Record<string, string> = {
+  LOCAL_LIBRARY_REQUIRED: "请从本机题库页面访问。",
+  IMAGE_SIZE_LIMIT: "图片超过 10 MB，请缩小后重试。",
+  IMAGE_FORMAT_INVALID: "请选择 JPG、PNG 或 WebP 图片。",
+  IMAGE_DECODE_FAILED: "图片无法解码或超过 2500 万像素，请更换图片。",
+  IMAGE_HASH_MISMATCH: "原题图片与导入清单不一致，请恢复原图后再启动迁移。",
+  INVALID_QUESTION: "请检查题名、台词和选项，选项不能为空。",
+  QUESTION_INCOMPLETE:
+    "请填写台词并上传图片；Part 3 还需情境、讨论目标和至少两个不同的选项。",
+  QUESTION_UNAVAILABLE: "这道题目已不可用，请刷新题库。",
+  QUESTION_VERSION_CONFLICT: "题目或声音配置已更新，请重新加载并核对后再试。",
+  INVALID_SPEECH_JOB: "请选择需要准备语音的题目。",
+  SPEECH_NOT_READY: "本场语音尚未准备好，请先生成缺失语音。",
+  JOB_UNAVAILABLE: "语音任务不存在，请刷新后重试。",
+  REQUEST_CONFLICT: "请求内容已改变，请重新发起。",
+  SPEECH_GENERATION_FAILED: "语音生成失败，可检查设置后重试。",
   LOCAL_RECORDS_REQUIRED: "请从本机练习记录页面访问。",
   INVALID_EXPORT_FORMAT: "请选择原录音格式或 WAV。",
   EXPORT_IN_PROGRESS: "这场练习正在导出，请稍后再试。",
@@ -9,8 +24,7 @@ const messages: Record<string, string> = {
   VOICE_NOT_CONFIGURED:
     "请在 API 设置中启用 Gemini 自然语音并配置 Gemini 密钥。",
   SPEECH_AUDIO_INVALID: "语音服务未返回有效音频，请检查朗读模型。",
-  SPEECH_RETRY_LIMIT:
-    "此台词的声音生成已失败三次，请检查配置或更换朗读模型后重试。",
+  SPEECH_RETRY_LIMIT: "本次任务已尝试三次，请检查配置后重试未完成项。",
   TRANSCRIPTION_FORMAT_UNSUPPORTED:
     "当前录音格式不受转写服务支持，请使用支持 WebM/Opus 的浏览器。",
   LIVE_CONNECTION_LOST:

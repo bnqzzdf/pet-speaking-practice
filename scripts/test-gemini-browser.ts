@@ -96,11 +96,18 @@ const service: Service = new Service(
   },
 );
 // Keep all four production phases but shorten the private fixture's question count.
-service.packs = service.packs.map((p) => ({
-  ...p,
-  p1: [{ ...p.p1[0], followup: null }],
-  p4: [{ ...p.p4[0], followup: null }],
-}));
+for (const p of service.packs.filter((p) => !p.singlePart)) {
+  service.db
+    .prepare("UPDATE library_sets SET data=? WHERE id=?")
+    .run(
+      JSON.stringify({
+        ...p,
+        p1: [{ ...p.p1[0], followup: null }],
+        p4: [{ ...p.p4[0], followup: null }],
+      }),
+      p.id,
+    );
+}
 function current() {
   const r = service.db
     .prepare(
@@ -198,7 +205,9 @@ const vite = await (async () => {
 })();
 let working: Promise<void> | undefined;
 const timer = setInterval(() => {
-  working = service.runJobs();
+  working = Promise.all([service.runJobs(), service.speechJobs.tick()]).then(
+    () => {},
+  );
   void working.catch(() => {});
 }, 200);
 const browser = await chromium.launch({
@@ -234,6 +243,7 @@ try {
   await page.goto("http://127.0.0.1:5173");
   await page.getByRole("checkbox", { name: /本次为成人测试/ }).check();
   await page.getByRole("button", { name: "开始模拟" }).click();
+  await page.getByRole("button", { name: "准备并开始", exact: true }).click();
   await expect
     .poll(() => current()?.phase, { timeout: 15000 })
     .toBe("RECORDING");

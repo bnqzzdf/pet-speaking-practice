@@ -2,7 +2,9 @@ import { DatabaseSync } from "node:sqlite";
 import { spawnSync } from "node:child_process";
 import ffprobe from "@ffprobe-installer/ffprobe";
 import { randomUUID, createHash, timingSafeEqual } from "node:crypto";
-import { readFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync, existsSync } from "node:fs";
+import { LibraryStore } from "./library.ts";
+import { SpeechJobs } from "./speech-jobs.ts";
 import {
   allowed,
   completion,
@@ -36,7 +38,11 @@ export const digest = (b: Buffer | string) =>
   createHash("sha256").update(b).digest("hex");
 export class Service {
   db: DatabaseSync;
-  packs: SetPack[];
+  library: LibraryStore;
+  speechJobs: SpeechJobs;
+  get packs(): SetPack[] {
+    return this.library.packs();
+  }
   providers: ProviderSettingsStore;
   conversations: ConversationStore;
   private processing = new Set<string>();
@@ -50,7 +56,17 @@ export class Service {
       providers ??
       new ProviderSettingsStore(".local", process.env, path !== ":memory:");
     mkdirSync(".local", { recursive: true });
+    const existed = path !== ":memory:" && existsSync(path);
     this.db = new DatabaseSync(path);
+    if (
+      existed &&
+      !this.db
+        .prepare("SELECT 1 FROM sqlite_master WHERE name='library_meta'")
+        .get()
+    ) {
+      const backup = `${path}.before-library-${Date.now()}.sqlite`;
+      this.db.exec(`VACUUM INTO '${backup.replaceAll("'", "''")}'`);
+    }
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
  CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, token TEXT, state TEXT, deleted INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS events(session TEXT,id TEXT,hash TEXT,response TEXT,PRIMARY KEY(session,id));
@@ -88,9 +104,22 @@ export class Service {
       this.providers,
       fetcher,
     );
-    this.packs = JSON.parse(
-      readFileSync("content/private/pack.json", "utf8"),
-    ).sets;
+    const seeds: SetPack[] = existsSync("content/private/pack.json")
+      ? JSON.parse(readFileSync("content/private/pack.json", "utf8")).sets
+      : [];
+    this.library = new LibraryStore(this.db, seeds);
+    this.speechJobs = new SpeechJobs(
+      this.db,
+      this.conversations,
+      this.providers,
+    );
+    for (const row of this.db
+      .prepare("SELECT state FROM sessions WHERE deleted=0")
+      .all() as { state: string }[]) {
+      const session: Session = JSON.parse(row.state);
+      const pack = this.pack(session);
+      if (pack) this.conversations.bind(session, pack);
+    }
     this.recoverLiveSessions();
   }
   transaction<T>(f: () => T): T {
@@ -105,7 +134,10 @@ export class Service {
     }
   }
   pack(s: Session) {
-    return this.packs.find((p) => p.id === s.setId)!;
+    return (
+      this.library.sessionPack(s.id) ??
+      this.packs.find((p) => p.id === s.setId)!
+    );
   }
   read(id: string): Session {
     const r = this.db
@@ -137,10 +169,13 @@ export class Service {
     syntheticMode = false,
     providerSetup: ProviderSessionSetup = {},
     part2Seconds?: number,
+    expectedContentVersion?: string,
+    expectedConfigVersion?: number,
   ) {
     const pack = this.packs.find((p) => p.id === setId);
     if (
       !pack ||
+      (pack.singlePart && (mode !== "single" || part !== pack.singlePart)) ||
       !deviceId ||
       !["full", "single"].includes(mode) ||
       ![1, 2, 3, 4].includes(part) ||
@@ -148,6 +183,8 @@ export class Service {
       (part2Seconds !== undefined && ![60, 120, 180].includes(part2Seconds))
     )
       throw new DomainError("INVALID_SETUP");
+    if (expectedContentVersion && expectedContentVersion !== pack.version)
+      throw new DomainError("QUESTION_VERSION_CONFLICT", 409);
     const id = randomUUID(),
       token = randomUUID() + randomUUID(),
       s = createSession(id, pack, deviceId, mode, part, side);
@@ -163,12 +200,29 @@ export class Service {
       providerSetup.providerMode !== "demo"
     )
       throw new DomainError("INVALID_PROVIDER_MODE");
-    this.db
-      .prepare(
-        "INSERT INTO sessions(id,token,state,created_at,updated_at) VALUES(?,?,?,?,?)",
+    if (expectedConfigVersion !== undefined) {
+      if (expectedConfigVersion !== this.providers.view().configVersion)
+        throw new DomainError("QUESTION_VERSION_CONFLICT", 409);
+      const v = s.providerConfig?.voice;
+      if (
+        v?.enabled &&
+        this.conversations.plan(
+          { model: v.model, voice: v.examiner, style: "speech-v1" },
+          this.conversations.scripts(s, pack),
+        ).missing
       )
-      .run(id, digest(token), JSON.stringify(s), Date.now(), Date.now());
-    this.conversations.sync(s, pack);
+        throw new DomainError("SPEECH_NOT_READY", 409);
+    }
+    this.transaction(() => {
+      this.db
+        .prepare(
+          "INSERT INTO sessions(id,token,state,created_at,updated_at) VALUES(?,?,?,?,?)",
+        )
+        .run(id, digest(token), JSON.stringify(s), Date.now(), Date.now());
+      this.library.snapshot(id, pack);
+      this.conversations.bind(s, pack);
+      this.conversations.sync(s, pack);
+    });
     return { token, state: this.view(s) };
   }
   view(s: Session) {
@@ -703,7 +757,9 @@ export class Service {
           const response = await generatePartner(
             config,
             {
-              situation: p.p3.intro,
+              situation: [p.p3.situation || p.p3.intro, p.p3.goal]
+                .filter(Boolean)
+                .join("\n"),
               options: p.p3.options,
               turns,
               previousPartnerText: s.partnerText,
@@ -915,6 +971,8 @@ export class Service {
       this.db.prepare("DELETE FROM provider_attempts WHERE session=?").run(id);
       this.db.prepare("DELETE FROM events WHERE session=?").run(id);
       this.conversations.delete(id);
+      this.db.prepare("DELETE FROM session_content WHERE session=?").run(id);
+      this.db.prepare("DELETE FROM session_speech WHERE session=?").run(id);
       this.db
         .prepare("DELETE FROM live_transcriptions WHERE session=?")
         .run(id);

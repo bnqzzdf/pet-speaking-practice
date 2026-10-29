@@ -6,13 +6,17 @@ import {
   type SetPack,
   DomainError,
 } from "../../packages/exam-core/index.ts";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type {
+  SpeechPlan,
+  SpeechProfile,
+} from "../../packages/api-contracts/library.ts";
 import { synthesizeGemini } from "../../packages/ai-adapters/gemini-audio.ts";
 import type { Fetcher } from "../../packages/ai-adapters/providers.ts";
 import type { ProviderSettingsStore } from "./provider-settings.ts";
 
 export class ConversationStore {
-  private pending = new Map<string, Promise<Buffer>>();
+  private pending = new Map<string, Promise<{ id: string; data: Buffer }>>();
   constructor(
     private db: DatabaseSync,
     private providers: ProviderSettingsStore,
@@ -20,7 +24,10 @@ export class ConversationStore {
   ) {
     db.exec(`CREATE TABLE IF NOT EXISTS conversation_messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, id TEXT, data TEXT, UNIQUE(session,id));
       CREATE TABLE IF NOT EXISTS speech_assets(id TEXT PRIMARY KEY, data BLOB, text TEXT, model TEXT, voice TEXT);
-      CREATE TABLE IF NOT EXISTS speech_attempts(id TEXT PRIMARY KEY, n INTEGER);`);
+      CREATE TABLE IF NOT EXISTS speech_attempts(id TEXT PRIMARY KEY, n INTEGER);
+      CREATE TABLE IF NOT EXISTS speech_aliases(key TEXT PRIMARY KEY, audio TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS session_speech(session TEXT, key TEXT, audio TEXT NOT NULL, PRIMARY KEY(session,key));
+      CREATE TABLE IF NOT EXISTS speech_reviews(audio TEXT PRIMARY KEY, reviewed_at INTEGER NOT NULL);`);
   }
   list(session: string): ConversationMessage[] {
     return (
@@ -120,54 +127,148 @@ export class ConversationStore {
     if (!s.providerConfig) throw new DomainError("VOICE_NOT_CONFIGURED");
     const config = this.providers.voiceConfig(s.providerConfig);
     const voice = role === "examiner" ? config.examiner : config.partner;
-    const id = createHash("sha256")
+    const profile: SpeechProfile = {
+      model: config.model,
+      voice,
+      style: "speech-v1",
+    };
+    const key = this.key(profile, text);
+    const bound =
+      role === "examiner"
+        ? (this.db
+            .prepare(
+              "SELECT audio FROM session_speech WHERE session=? AND key=?",
+            )
+            .get(s.id, key) as { audio: string } | undefined)
+        : undefined;
+    if (bound) return { id: bound.audio, data: this.asset(bound.audio) };
+    const result = await this.render(profile, text);
+    if (
+      role === "examiner" &&
+      this.db
+        .prepare("SELECT 1 FROM sessions WHERE id=? AND deleted=0")
+        .get(s.id)
+    )
+      this.db
+        .prepare("INSERT OR IGNORE INTO session_speech VALUES(?,?,?)")
+        .run(s.id, key, result.id);
+    return result;
+  }
+  key(profile: SpeechProfile, text: string) {
+    return createHash("sha256")
       .update(
         JSON.stringify([
-          s.contentVersion,
-          config.model,
-          voice,
+          "gemini",
+          profile.model,
+          profile.voice,
+          "en-GB",
           text,
-          "speech-v1",
+          profile.style,
         ]),
       )
       .digest("hex");
-    const cached = this.db
+  }
+  cached(profile: SpeechProfile, text: string) {
+    const key = this.key(profile, text);
+    const alias = this.db
+      .prepare("SELECT audio FROM speech_aliases WHERE key=?")
+      .get(key) as { audio: string } | undefined;
+    if (alias) return alias.audio;
+    // All pre-library TTS assets used this exact speech-v1 style. Live audio is excluded.
+    const old = this.db
+      .prepare(
+        "SELECT id FROM speech_assets WHERE model=? AND voice=? AND text=? AND id NOT LIKE 'live:%' ORDER BY rowid LIMIT 1",
+      )
+      .get(profile.model, profile.voice, text) as { id: string } | undefined;
+    if (old)
+      this.db
+        .prepare("INSERT OR IGNORE INTO speech_aliases VALUES(?,?)")
+        .run(key, old.id);
+    return old?.id ?? null;
+  }
+  plan(profile: SpeechProfile, texts: string[]): SpeechPlan {
+    const items = [...new Set(texts)].filter(Boolean).map((text) => ({
+      text,
+      key: this.key(profile, text),
+      audioId: this.cached(profile, text),
+    }));
+    const missing = items.filter((i) => !i.audioId);
+    return {
+      profile,
+      items,
+      total: items.length,
+      ready: items.length - missing.length,
+      missing: missing.length,
+      characters: missing.reduce((n, i) => n + i.text.length, 0),
+    };
+  }
+  bind(s: Session, pack: SetPack) {
+    const config = s.providerConfig?.voice;
+    if (!config?.enabled) return;
+    const profile: SpeechProfile = {
+      model: config.model,
+      voice: config.examiner,
+      style: "speech-v1",
+    };
+    // Upgrade old sessions from their actual examiner message assets before binding remaining scripts.
+    for (const message of this.list(s.id)) {
+      if (message.role === "examiner" && message.audioId)
+        this.db
+          .prepare("INSERT OR IGNORE INTO session_speech VALUES(?,?,?)")
+          .run(s.id, this.key(profile, message.text), message.audioId);
+    }
+    for (const item of this.plan(profile, this.scripts(s, pack)).items)
+      if (item.audioId)
+        this.db
+          .prepare("INSERT OR IGNORE INTO session_speech VALUES(?,?,?)")
+          .run(s.id, item.key, item.audioId);
+  }
+  async render(profile: SpeechProfile, text: string, force = false) {
+    const key = this.key(profile, text);
+    if (!force) {
+      const id = this.cached(profile, text);
+      if (id) return { id, data: this.asset(id) };
+    }
+    const pending = this.pending.get(key);
+    if (pending) return pending;
+    const stamp = this.providers.stamp();
+    const apiKey = this.providers.speechKey();
+    const promise = synthesizeGemini(
+      apiKey,
+      profile.model,
+      profile.voice,
+      text,
+      this.fetcher,
+    )
+      .then((data) => {
+        this.providers.assertStamp(stamp);
+        const id = `tts-${randomUUID()}`;
+        this.db
+          .prepare("INSERT INTO speech_assets VALUES(?,?,?,?,?)")
+          .run(id, data, text, profile.model, profile.voice);
+        this.db
+          .prepare(
+            "INSERT INTO speech_aliases VALUES(?,?) ON CONFLICT(key) DO UPDATE SET audio=excluded.audio",
+          )
+          .run(key, id);
+        return { id, data };
+      })
+      .finally(() => this.pending.delete(key));
+    this.pending.set(key, promise);
+    return promise;
+  }
+  asset(id: string) {
+    const row = this.db
       .prepare("SELECT data FROM speech_assets WHERE id=?")
       .get(id) as { data: Uint8Array } | undefined;
-    if (cached) return { id, data: Buffer.from(cached.data) };
-    let job = this.pending.get(id);
-    if (!job) {
-      const n =
-        (
-          this.db
-            .prepare("SELECT n FROM speech_attempts WHERE id=?")
-            .get(id) as { n: number } | undefined
-        )?.n ?? 0;
-      if (n >= 3) throw new DomainError("SPEECH_RETRY_LIMIT");
-      this.db
-        .prepare(
-          "INSERT INTO speech_attempts VALUES(?,?) ON CONFLICT(id) DO UPDATE SET n=excluded.n",
-        )
-        .run(id, n + 1);
-      const stamp = this.providers.stamp();
-      job = synthesizeGemini(
-        config.key,
-        config.model,
-        voice,
-        text,
-        this.fetcher,
-      )
-        .then((data) => {
-          this.providers.assertStamp(stamp);
-          this.db
-            .prepare("INSERT OR REPLACE INTO speech_assets VALUES(?,?,?,?,?)")
-            .run(id, data, text, config.model, voice);
-          return data;
-        })
-        .finally(() => this.pending.delete(id));
-      this.pending.set(id, job);
-    }
-    return { id, data: await job };
+    if (!row) throw new DomainError("AUDIO_UNAVAILABLE", 404);
+    return Buffer.from(row.data);
+  }
+  review(id: string) {
+    this.asset(id);
+    this.db
+      .prepare("INSERT OR REPLACE INTO speech_reviews VALUES(?,?)")
+      .run(id, Date.now());
   }
   audio(session: string, messageId: string) {
     const m = this.get(session, messageId);

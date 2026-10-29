@@ -134,9 +134,48 @@ export async function synthesizeGemini(
     throw new ProviderError("SPEECH_AUDIO_INVALID");
   const audio = Buffer.from(block.data, "base64");
   if (
-    audio.length < 44 ||
+    audio.length <= 44 ||
     audio.subarray(0, 4).toString() !== "RIFF" ||
-    audio.subarray(8, 12).toString() !== "WAVE"
+    audio.subarray(8, 12).toString() !== "WAVE" ||
+    audio.readUInt32LE(4) + 8 !== audio.length
+  )
+    throw new ProviderError("SPEECH_AUDIO_INVALID");
+  let rate = 0,
+    align = 0,
+    dataBytes = 0;
+  for (let offset = 12; offset + 8 <= audio.length;) {
+    const size = audio.readUInt32LE(offset + 4),
+      start = offset + 8;
+    if (start + size > audio.length)
+      throw new ProviderError("SPEECH_AUDIO_INVALID");
+    const chunk = audio.toString("ascii", offset, offset + 4);
+    if (chunk === "fmt " && size >= 16) {
+      const format = audio.readUInt16LE(start),
+        channels = audio.readUInt16LE(start + 2);
+      rate = audio.readUInt32LE(start + 4);
+      align = audio.readUInt16LE(start + 12);
+      const bits = audio.readUInt16LE(start + 14);
+      if (
+        ![1, 3].includes(format) ||
+        !channels ||
+        channels > 2 ||
+        ![8, 16, 24, 32].includes(bits) ||
+        align !== (channels * bits) / 8 ||
+        rate < 8000 ||
+        rate > 192000 ||
+        audio.readUInt32LE(start + 8) !== rate * align
+      )
+        throw new ProviderError("SPEECH_AUDIO_INVALID");
+    }
+    if (chunk === "data") dataBytes += size;
+    offset = start + size + (size % 2);
+  }
+  if (
+    !rate ||
+    !align ||
+    !dataBytes ||
+    dataBytes % align ||
+    dataBytes / (rate * align) > 600
   )
     throw new ProviderError("SPEECH_AUDIO_INVALID");
   return audio;
