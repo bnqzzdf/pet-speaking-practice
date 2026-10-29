@@ -11,6 +11,7 @@ import { LiveClient } from "./audio/live-client";
 import { ExamAvatar } from "./components/ExamAvatar";
 import { RecordsPage } from "./records-page";
 import { LibraryPage } from "./library-page";
+import { PracticeSelector } from "./practice-selector";
 import { libraryRequest } from "./library-api";
 import type {
   SpeechPlan,
@@ -108,7 +109,9 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
     >([]),
     [setId, setSetId] = useState(selection?.id ?? "SET-00"),
     [part, setPart] = useState(selection?.part ?? "0"),
-    [part2Seconds, setPart2Seconds] = useState(selection ? 180 : 60),
+    [part2Seconds, setPart2Seconds] = useState(
+      selection && selection.part !== "0" ? 180 : 60,
+    ),
     [side, setSide] = useState("A"),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -144,12 +147,34 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
   useEffect(() => {
     setSpeechCheck(null);
   }, [setId, part, side, providerMode, providerSettings?.configVersion]);
+  function chooseScope(next: number) {
+    setPart(String(next));
+    setPart2Seconds(next ? 180 : 60);
+    const current = sets.find((p) => p.id === setId);
+    const preferred = next
+      ? sets.find((p) => p.singlePart === next)
+      : undefined;
+    setSetId(
+      (current && !current.singlePart ? current.id : preferred?.id) ??
+        sets.find((p) => !p.singlePart)?.id ??
+        "",
+    );
+  }
   useEffect(() => {
-    if (sets.length && !sets.some((p) => p.id === setId)) {
-      setSetId(sets[0].id);
-      setPart(String(sets[0].singlePart ?? 0));
+    if (
+      sets.length &&
+      !sets.some(
+        (p) =>
+          p.id === setId && (!p.singlePart || String(p.singlePart) === part),
+      )
+    ) {
+      const next =
+        sets.find((p) =>
+          part === "0" ? !p.singlePart : p.singlePart === Number(part),
+        ) ?? sets.find((p) => !p.singlePart);
+      setSetId(next?.id ?? "");
     }
-  }, [sets, setId]);
+  }, [sets, setId, part]);
   const [adultDataConfirmed, setAdultDataConfirmed] = useState(false);
   const [recordingLive, setRecordingLive] = useState(false);
   const [audioReady, setAudioReady] = useState(false),
@@ -1221,72 +1246,53 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
             </div>
           </div>
           <section className="setup-card" aria-label="设置练习">
-            <label className="field-label" htmlFor="set-select">
-              题组
-            </label>
-            <select
-              id="set-select"
-              value={setId}
-              disabled={busy}
-              onChange={(e) => {
-                setSetId(e.target.value);
-                const selected = sets.find((p) => p.id === e.target.value);
-                setPart(String(selected?.singlePart ?? 0));
-                setPart2Seconds(selected?.singlePart ? 180 : 60);
-              }}
-            >
-              {!sets.length && <option value="SET-00">正在加载…</option>}
-              {sets.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.title}
-                </option>
-              ))}
-            </select>
             <fieldset className="scope-picker" disabled={busy}>
               <legend className="sr-only">练习范围</legend>
-              {!independentPart && (
-                <label className="scope-option scope-all">
-                  <input
-                    type="radio"
-                    name="practice-part"
-                    value="0"
-                    checked={part === "0"}
-                    onChange={() => {
-                      setPart("0");
-                      setPart2Seconds(60);
-                    }}
-                  />
-                  <span>
-                    <strong>完整练习</strong>
-                    <span className="scope-check">
-                      <Icon name="check" />
-                    </span>
+              <label className="scope-option scope-all">
+                <input
+                  type="radio"
+                  name="practice-part"
+                  value="0"
+                  checked={part === "0"}
+                  onChange={() => {
+                    chooseScope(0);
+                  }}
+                />
+                <span>
+                  <strong>完整练习</strong>
+                  <span className="scope-check">
+                    <Icon name="check" />
                   </span>
-                </label>
-              )}
+                </span>
+              </label>
               <div className="part-grid">
-                {parts
-                  .filter((p) => !independentPart || p.id === independentPart)
-                  .map((p) => (
-                    <label className="scope-option" key={p.id}>
-                      <input
-                        type="radio"
-                        name="practice-part"
-                        value={p.id}
-                        checked={part === String(p.id)}
-                        onChange={() => {
-                          setPart(String(p.id));
-                          setPart2Seconds(180);
-                        }}
-                      />
-                      <span>
-                        <span className="part-number">0{p.id}</span>
-                        <strong>{p.title}</strong>
-                      </span>
-                    </label>
-                  ))}
+                {parts.map((p) => (
+                  <label className="scope-option" key={p.id}>
+                    <input
+                      type="radio"
+                      name="practice-part"
+                      value={p.id}
+                      checked={part === String(p.id)}
+                      onChange={() => {
+                        chooseScope(p.id);
+                      }}
+                    />
+                    <span>
+                      <span className="part-number">0{p.id}</span>
+                      <strong>{p.title}</strong>
+                    </span>
+                  </label>
+                ))}
               </div>
             </fieldset>
+            <PracticeSelector
+              key={part}
+              packs={sets}
+              id={setId}
+              part={Number(part)}
+              disabled={busy}
+              onChange={setSetId}
+            />
             {(part === "0" || part === "2") && (
               <label className="part2-time-setting">
                 图片描述时长
@@ -1476,6 +1482,7 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
                 disabled={
                   busy ||
                   !sets.length ||
+                  !setId ||
                   (providerMode === "api" &&
                     (!providerSettings?.enabled ||
                       !providerSettings.adultOrSyntheticOnly ||

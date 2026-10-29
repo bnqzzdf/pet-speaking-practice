@@ -5,6 +5,7 @@ import type {
   LibraryStatus,
 } from "../../../packages/api-contracts/library";
 import { libraryRequest as api } from "./library-api";
+import { QuestionPicker, AssetImage } from "./question-picker";
 export function LibrarySetEditor({
   initial,
   questions,
@@ -24,23 +25,9 @@ export function LibrarySetEditor({
     [p3, setP3] = useState(initial?.p3 ?? "");
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [picking, setPicking] = useState<1 | 4 | "A" | "B" | 3 | null>(null);
   const candidates = (part: number) =>
     questions.filter((q) => q.part === part && q.status === "enabled");
-  const options = (part: number) =>
-    questions
-      .filter(
-        (q) =>
-          q.part === part &&
-          (q.status === "enabled" || [a, b, p3].includes(q.id)),
-      )
-      .map((q) => (
-        <option key={q.id} value={q.id}>
-          {q.title}
-          {q.status !== "enabled"
-            ? `（${q.status === "draft" ? "草稿" : "已归档"}）`
-            : ""}
-        </option>
-      ));
   async function save(status: LibraryStatus) {
     setBusy(true);
     setError("");
@@ -119,23 +106,15 @@ export function LibrarySetEditor({
             </li>
           ))}
         </ol>
-        <select
+        <button
+          type="button"
+          className="outline-button"
           aria-label={`添加 Part ${part} 题目`}
-          value=""
           disabled={busy || values.length >= 30}
-          onChange={(e) => {
-            if (e.target.value) set([...values, e.target.value]);
-          }}
+          onClick={() => setPicking(part)}
         >
-          <option value="">添加题目…</option>
-          {candidates(part)
-            .filter((q) => !values.includes(q.id))
-            .map((q) => (
-              <option key={q.id} value={q.id}>
-                {q.title}
-              </option>
-            ))}
-        </select>
+          添加题目
+        </button>
       </fieldset>
     );
   }
@@ -162,29 +141,95 @@ export function LibrarySetEditor({
         {ordered(1, p1, setP1)}
         {ordered(4, p4, setP4)}
       </div>
-      <div className="library-editor-grid">
-        <label>
-          Part 2 图片 A
-          <select value={a} onChange={(e) => setA(e.target.value)}>
-            <option value="">选择图片…</option>
-            {options(2)}
-          </select>
-        </label>
-        <label>
-          Part 2 图片 B
-          <select value={b} onChange={(e) => setB(e.target.value)}>
-            <option value="">选择图片…</option>
-            {options(2)}
-          </select>
-        </label>
+      <div className="library-editor-grid set-picture-grid">
+        {(["A", "B", 3] as const).map((slot) => {
+          const id = slot === "A" ? a : slot === "B" ? b : p3,
+            q = questions.find((q) => q.id === id);
+          return (
+            <div className="set-question-slot" key={slot}>
+              <h3>{slot === 3 ? "Part 3 讨论题" : `Part 2 图片 ${slot}`}</h3>
+              {q && (
+                <>
+                  <div className="set-question-thumb">
+                    <AssetImage id={q.assetId} title={q.title} />
+                  </div>
+                  <p>
+                    {q.title}
+                    {q.status !== "enabled"
+                      ? `（${q.status === "draft" ? "草稿" : "已归档"}）`
+                      : ""}
+                  </p>
+                </>
+              )}
+              <button
+                type="button"
+                className="outline-button"
+                disabled={busy}
+                aria-label={
+                  slot === 3 ? "选择 Part 3 讨论题" : `选择 Part 2 图片 ${slot}`
+                }
+                onClick={() => setPicking(slot)}
+              >
+                {q ? "更换题目" : "选择题目"}
+              </button>
+              {q && (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={busy}
+                  aria-label={
+                    slot === 3
+                      ? "移除 Part 3 讨论题"
+                      : `移除 Part 2 图片 ${slot}`
+                  }
+                  onClick={() => {
+                    if (slot === "A") setA("");
+                    else if (slot === "B") setB("");
+                    else setP3("");
+                  }}
+                >
+                  移除
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
-      <label>
-        Part 3 讨论题
-        <select value={p3} onChange={(e) => setP3(e.target.value)}>
-          <option value="">选择讨论题…</option>
-          {options(3)}
-        </select>
-      </label>
+      {picking !== null && (
+        <QuestionPicker
+          title={
+            typeof picking === "number"
+              ? `选择 Part ${picking} 题目`
+              : `选择 Part 2 图片 ${picking}`
+          }
+          items={candidates(
+            picking === "A" || picking === "B" ? 2 : picking,
+          ).map((q) => ({ ...q, text: q.intro }))}
+          multiple={picking === 1 || picking === 4}
+          excluded={picking === 1 ? p1 : picking === 4 ? p4 : []}
+          limit={
+            30 - (picking === 1 ? p1.length : picking === 4 ? p4.length : 0)
+          }
+          selected={
+            picking === "A"
+              ? [a]
+              : picking === "B"
+                ? [b]
+                : picking === 3
+                  ? [p3]
+                  : []
+          }
+          onConfirm={(ids) => {
+            if (picking === 1) setP1([...p1, ...ids]);
+            else if (picking === 4) setP4([...p4, ...ids]);
+            else if (picking === "A") setA(ids[0]);
+            else if (picking === "B") setB(ids[0]);
+            else setP3(ids[0]);
+            setPicking(null);
+          }}
+          onClose={() => setPicking(null)}
+        />
+      )}
       {error && (
         <p className="error" role="alert">
           {error}

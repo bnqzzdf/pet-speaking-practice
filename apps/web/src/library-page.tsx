@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   LibraryQuestion,
   LibrarySetSummary,
@@ -14,6 +14,7 @@ import "./library.css";
 import { LibraryTransferPanel } from "./library-transfer-panel";
 import { LibrarySetEditor } from "./library-set-editor";
 import { LibraryComposer } from "./library-composer";
+import { AssetImage, Pagination } from "./question-picker";
 
 type Question = LibraryQuestion & {
   audioId?: string | null;
@@ -50,36 +51,29 @@ const empty = (part: 1 | 2 | 3 | 4): Question => ({
   updatedAt: 0,
 });
 
-function AssetImage({ id, title }: { id: string; title: string }) {
-  const [url, setUrl] = useState(""),
-    [error, setError] = useState("");
-  useEffect(() => {
-    const abort = new AbortController();
-    let object = "";
-    setUrl("");
-    setError("");
-    if (id)
-      void libraryBlob(`/assets/${encodeURIComponent(id)}`, abort.signal)
-        .then((blob) => {
-          if (abort.signal.aborted) return;
-          object = URL.createObjectURL(blob);
-          setUrl(object);
-        })
-        .catch((e) => {
-          if (!abort.signal.aborted) setError(e.message);
-        });
-    return () => {
-      abort.abort();
-      if (object) URL.revokeObjectURL(object);
+function savedView() {
+  try {
+    const value = JSON.parse(localStorage.getItem("pet.library.view") ?? "{}");
+    return {
+      filter: ["all", "1", "2", "3", "4", "sets"].includes(value.filter)
+        ? value.filter
+        : "2",
+      topic: typeof value.topic === "string" ? value.topic : "",
+      search: typeof value.search === "string" ? value.search : "",
+      archived: value.archived === true,
+      page: Number.isInteger(value.page) && value.page > 0 ? value.page : 1,
+      scroll: Number.isFinite(value.scroll) ? value.scroll : 0,
     };
-  }, [id]);
-  return url ? (
-    <img src={url} alt={title || "题目图片"} />
-  ) : (
-    <span className="library-image-empty">
-      {error || (id ? "加载图片…" : "添加图片")}
-    </span>
-  );
+  } catch {
+    return {
+      filter: "2",
+      topic: "",
+      search: "",
+      archived: false,
+      page: 1,
+      scroll: 0,
+    };
+  }
 }
 
 export function LibraryPage({
@@ -98,10 +92,17 @@ export function LibraryPage({
   const [previewScript, setPreviewScript] = useState<"main" | "followup">(
     "main",
   );
-  const [filter, setFilter] = useState("all"),
-    [topic, setTopic] = useState(""),
-    [search, setSearch] = useState(""),
-    [showArchived, setShowArchived] = useState(false);
+  const [saved] = useState(savedView);
+  const [filter, setFilter] = useState(saved.filter),
+    [topic, setTopic] = useState(saved.topic),
+    [search, setSearch] = useState(saved.search),
+    [showArchived, setShowArchived] = useState(saved.archived),
+    [page, setPage] = useState(saved.page),
+    [loaded, setLoaded] = useState(false);
+  const resultsStart = useRef<HTMLDivElement>(null),
+    editReturn = useRef<number | null>(null),
+    restored = useRef(false);
+
   const [selected, setSelected] = useState<string[]>([]),
     [editing, setEditing] = useState<Question | null>(null);
   const [preview, setPreview] = useState<Question | null>(null),
@@ -132,6 +133,7 @@ export function LibraryPage({
     // Read job state first: a completed job must never stop polling with older question readiness.
     const j = await api("/speech/jobs");
     const [q, s] = await Promise.all([api("/questions"), api("/sets")]);
+    setLoaded(true);
     setQuestions(q);
     setSets(s);
     setJobs(j);
@@ -173,14 +175,18 @@ export function LibraryPage({
     }
   }
   function edit(q: Question) {
+    editReturn.current = q.id ? window.scrollY : 0;
     setSetEditing(undefined);
     setEditing(structuredClone(q));
     setNotice("");
-    setTimeout(() => {
-      editor.current?.scrollIntoView({ behavior: "smooth" });
-      editor.current?.querySelector<HTMLInputElement>("input")?.focus();
-    }, 0);
   }
+  useLayoutEffect(() => {
+    if (!editing) return;
+    editor.current?.scrollIntoView({ block: "start" });
+    editor.current
+      ?.querySelector<HTMLInputElement>('input:not([type="file"])')
+      ?.focus({ preventScroll: true });
+  }, [editing?.id, editing?.part]);
   function update(patch: Partial<Question>) {
     setEditing((q) => (q ? { ...q, ...patch } : q));
   }
@@ -190,9 +196,16 @@ export function LibraryPage({
       q,
       q.id ? "PUT" : "POST",
     );
-    if (close) setEditing(null);
-    else setEditing(result);
+    setEditing((current) => (current ? result : null));
+    if (!q.id) {
+      setFilter(String(q.part));
+      setSearch("");
+      setTopic("");
+      setPage(1);
+      setSelected([]);
+    }
     await load();
+    if (close) setEditing(null);
     setNotice("题目已保存");
     return result as Question;
   }
@@ -231,6 +244,59 @@ export function LibraryPage({
         .toLowerCase()
         .includes(search.toLowerCase()),
   );
+  const matchingSets = sets.filter((s) =>
+    s.title.toLowerCase().includes(search.toLowerCase()),
+  );
+  const size = filter === "1" || filter === "4" ? 20 : 12;
+  const total = filter === "sets" ? matchingSets.length : visible.length,
+    pages = Math.max(1, Math.ceil(total / size)),
+    currentPage = Math.min(page, pages);
+  const pageQuestions = visible.slice(
+      (currentPage - 1) * size,
+      currentPage * size,
+    ),
+    pageSets = matchingSets.slice((currentPage - 1) * size, currentPage * size);
+  function changePage(next: number) {
+    setPage(next);
+    resultsStart.current?.scrollIntoView({ block: "start" });
+  }
+  useEffect(() => {
+    if (loaded && page > pages) setPage(pages);
+  }, [loaded, page, pages]);
+  useEffect(() => {
+    if (!loaded) return;
+    const write = () => {
+      try {
+        localStorage.setItem(
+          "pet.library.view",
+          JSON.stringify({
+            filter,
+            topic,
+            search,
+            archived: showArchived,
+            page: currentPage,
+            scroll: window.scrollY,
+          }),
+        );
+      } catch {
+        /* storage unavailable */
+      }
+    };
+    if (!restored.current) {
+      restored.current = true;
+      requestAnimationFrame(() => window.scrollTo(0, saved.scroll));
+    }
+    write();
+    window.addEventListener("scroll", write, { passive: true });
+    return () => window.removeEventListener("scroll", write);
+  }, [loaded, filter, topic, search, showArchived, currentPage]);
+  useEffect(() => {
+    if (!editing && editReturn.current !== null) {
+      const top = editReturn.current;
+      editReturn.current = null;
+      requestAnimationFrame(() => window.scrollTo(0, top));
+    }
+  }, [editing]);
   const previewSaved =
     !!preview?.id &&
     questions.some(
@@ -582,10 +648,14 @@ export function LibraryPage({
         ids={selected.length ? selected : visible.map((q) => q.id)}
         onImported={async () => {
           setSelected([]);
+          setFilter("all");
+          setSearch("");
+          setTopic("");
+          setPage(1);
           await load();
         }}
       />
-      <div className="library-toolbar">
+      <div className="library-toolbar" ref={resultsStart}>
         <div className="library-tabs" aria-label="题库筛选">
           {[
             ["all", "全部"],
@@ -600,6 +670,7 @@ export function LibraryPage({
               aria-pressed={filter === value}
               onClick={() => {
                 setFilter(value);
+                setPage(1);
                 setSelected([]);
               }}
             >
@@ -612,7 +683,11 @@ export function LibraryPage({
           aria-label="搜索题目"
           placeholder="搜索题目"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+            setSelected([]);
+          }}
         />
         {filter !== "sets" && (
           <>
@@ -621,6 +696,7 @@ export function LibraryPage({
               value={topic}
               onChange={(e) => {
                 setTopic(e.target.value);
+                setPage(1);
                 setSelected([]);
               }}
             >
@@ -669,23 +745,45 @@ export function LibraryPage({
             <input
               type="checkbox"
               checked={
-                visible.length > 0 &&
-                visible.every((q) => selected.includes(q.id))
+                pageQuestions.length > 0 &&
+                pageQuestions.every((q) => selected.includes(q.id))
               }
               onChange={(e) =>
-                setSelected(e.target.checked ? visible.map((q) => q.id) : [])
+                setSelected((ids) =>
+                  e.target.checked
+                    ? [...new Set([...ids, ...pageQuestions.map((q) => q.id)])]
+                    : ids.filter(
+                        (id) => !pageQuestions.some((q) => q.id === id),
+                      ),
+                )
               }
             />
-            全选
+            选择本页
           </label>
           <label>
             <input
               type="checkbox"
               checked={showArchived}
-              onChange={(e) => setShowArchived(e.target.checked)}
+              onChange={(e) => {
+                setShowArchived(e.target.checked);
+                setPage(1);
+                setSelected([]);
+              }}
             />
             显示归档
           </label>
+          <button
+            className="quiet-button"
+            disabled={!visible.length}
+            onClick={() => setSelected(visible.map((q) => q.id))}
+          >
+            选择全部筛选结果（{visible.length}）
+          </button>
+          {selected.length > 0 && (
+            <button className="quiet-button" onClick={() => setSelected([])}>
+              清除选择（{selected.length}）
+            </button>
+          )}
           {selected.length > 0 && (
             <button
               className="quiet-button"
@@ -699,64 +797,71 @@ export function LibraryPage({
           )}
         </div>
       )}
+      <Pagination
+        page={currentPage}
+        pages={pages}
+        total={total}
+        onChange={changePage}
+      />
       {filter === "sets" ? (
         <div className="library-sets">
-          {sets
-            .filter((s) => s.title.includes(search))
-            .map((s) => (
-              <article key={s.id}>
-                <h2>{s.title}</h2>
-                <p>
-                  {statuses[s.status]} · Part 1：{s.p1.length} 题 · Part 4：
-                  {s.p4.length} 题
-                </p>
-                {!s.available && <p>题组尚未启用或包含不完整、已归档题目。</p>}
-                <p>
-                  Part 2 A：
-                  {questions.find((q) => q.id === s.p2Sides?.A)?.title}
-                </p>
-                <p>
-                  Part 2 B：
-                  {questions.find((q) => q.id === s.p2Sides?.B)?.title}
-                </p>
-                <p>Part 3：{questions.find((q) => q.id === s.p3)?.title}</p>
-                <div className="library-actions">
-                  <button
-                    className="primary"
-                    disabled={!s.available}
-                    onClick={() => onPractice(s.id, 0)}
-                  >
-                    练习题组
-                  </button>
-                  <button
-                    className="quiet-button"
-                    onClick={() => {
-                      setEditing(null);
-                      setSetEditing(s);
-                    }}
-                  >
-                    编辑题组
-                  </button>
-                  <button
-                    className="outline-button"
-                    disabled={busy || !s.available}
-                    onClick={() => void action(() => prepare({ setId: s.id }))}
-                  >
-                    准备题组语音
-                  </button>
-                </div>
-              </article>
-            ))}
+          {pageSets.map((s) => (
+            <article key={s.id}>
+              <h2>{s.title}</h2>
+              <p>
+                {statuses[s.status]} · Part 1：{s.p1.length} 题 · Part 4：
+                {s.p4.length} 题
+              </p>
+              {!s.available && <p>题组尚未启用或包含不完整、已归档题目。</p>}
+              <p>
+                Part 2 A：
+                {questions.find((q) => q.id === s.p2Sides?.A)?.title}
+              </p>
+              <p>
+                Part 2 B：
+                {questions.find((q) => q.id === s.p2Sides?.B)?.title}
+              </p>
+              <p>Part 3：{questions.find((q) => q.id === s.p3)?.title}</p>
+              <div className="library-actions">
+                <button
+                  className="primary"
+                  disabled={!s.available}
+                  onClick={() => onPractice(s.id, 0)}
+                >
+                  练习题组
+                </button>
+                <button
+                  className="quiet-button"
+                  onClick={() => {
+                    setEditing(null);
+                    setSetEditing(s);
+                  }}
+                >
+                  编辑题组
+                </button>
+                <button
+                  className="outline-button"
+                  disabled={busy || !s.available}
+                  onClick={() => void action(() => prepare({ setId: s.id }))}
+                >
+                  准备题组语音
+                </button>
+              </div>
+            </article>
+          ))}
         </div>
       ) : (
-        <div className="library-grid">
-          {visible.map((q) => (
-            <article className="library-card" key={q.id}>
+        <div
+          className={`library-grid ${filter === "1" || filter === "4" ? "library-text-list" : ""}`}
+        >
+          {pageQuestions.map((q) => (
+            <article
+              className={`library-card ${q.part === 1 || q.part === 4 ? "library-card-text" : ""}`}
+              key={q.id}
+            >
               <div className="library-card-picture">
                 {q.part === 1 || q.part === 4 ? (
-                  <p className="library-text-card">
-                    {q.intro || "尚未填写台词"}
-                  </p>
+                  <span className="library-text-part">P{q.part}</span>
                 ) : (
                   <AssetImage id={q.assetId} title={q.title} />
                 )}
@@ -798,6 +903,7 @@ export function LibraryPage({
                   </span>
                 </div>
                 <h2>{q.title}</h2>
+                {q.tags && <p className="library-card-tags">{q.tags}</p>}
                 <div className="library-card-buttons">
                   <button
                     className="primary"
@@ -882,6 +988,14 @@ export function LibraryPage({
             </article>
           ))}
         </div>
+      )}
+      {pages > 1 && (
+        <Pagination
+          page={currentPage}
+          pages={pages}
+          total={total}
+          onChange={changePage}
+        />
       )}
       {filter !== "sets" && !visible.length && (
         <p className="library-empty">没有符合条件的题目。</p>

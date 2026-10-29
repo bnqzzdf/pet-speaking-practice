@@ -97,10 +97,84 @@ page.on("response", (r) => {
   if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
 });
 try {
-  await page.goto("http://127.0.0.1:5175/#/library");
-  await expect(page.locator(".library-card")).toHaveCount(
-    service.library.list().length,
+  await page.goto("http://127.0.0.1:5175/");
+  await page.getByRole("button", { name: "更换题组", exact: true }).click();
+  await expect(page.locator(".question-picker[open] article")).toHaveCount(
+    service.library.sets().length,
   );
+  await page
+    .locator(".question-picker[open]")
+    .getByRole("searchbox")
+    .fill("不存在的题目");
+  await expect(page.locator(".picker-empty")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "更换题组", exact: true }),
+  ).toBeFocused();
+  await page.locator('input[name="practice-part"][value="2"]').check();
+  await page.getByRole("button", { name: "更换题目", exact: true }).click();
+  await page.getByRole("button", { name: "独立题目", exact: true }).click();
+  await expect(page.locator(".picker-thumbnail img")).toHaveCount(12);
+  const candidate = service.library.list().find((q) => q.part === 2)!;
+  await page
+    .locator(".question-picker[open]")
+    .getByRole("searchbox")
+    .fill(candidate.title);
+  await page
+    .getByRole("radio", { name: `选择 ${candidate.title}`, exact: true })
+    .check();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: `${output}/picker-mobile.png`,
+    fullPage: false,
+  });
+  await page.getByRole("button", { name: "使用这道题", exact: true }).click();
+  await expect(page.locator(".practice-choice-current")).toContainText(
+    candidate.title,
+  );
+  expect(calls).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 960 });
+  await page.goto("http://127.0.0.1:5175/#/library");
+  await expect(page.locator(".library-card")).toHaveCount(12);
+  await page.getByRole("button", { name: "Part 1", exact: true }).click();
+  await expect(page.locator(".library-card-text")).toHaveCount(20);
+  await page.getByLabel("选择本页", { exact: true }).check();
+  await expect(
+    page.getByRole("button", { name: "清除选择（20）", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /选择全部筛选结果/ }).click();
+  const p1Count = service.library.list().filter((q) => q.part === 1).length;
+  await expect(
+    page.getByRole("button", { name: `清除选择（${p1Count}）`, exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /清除选择/ }).click();
+  await page
+    .getByRole("button", { name: "下一页", exact: true })
+    .first()
+    .click();
+  const pageTitle = await page
+    .locator(".library-card h2")
+    .first()
+    .textContent();
+  await page
+    .locator(".library-card")
+    .first()
+    .getByRole("button", { name: "编辑", exact: true })
+    .click();
+  await page.getByRole("button", { name: "关闭编辑", exact: true }).click();
+  await expect(page.locator(".library-card h2").first()).toHaveText(pageTitle!);
+  await page.reload();
+  await expect(page.locator(".library-card h2").first()).toHaveText(pageTitle!);
+  await page.screenshot({
+    path: `${output}/text-pagination.png`,
+    fullPage: false,
+  });
+  await page.getByRole("button", { name: "Part 2", exact: true }).click();
   await page.getByRole("button", { name: "新建 Part 2", exact: true }).click();
   await page.getByLabel("题名", { exact: true }).fill("浏览器测试照片");
   await page.getByLabel("选择题图文件").setInputFiles({
@@ -278,6 +352,7 @@ try {
     await expect(page.locator(".library-editor")).toHaveCount(0);
   }
   expect(calls).toBe(1);
+  await page.getByRole("button", { name: "全部", exact: true }).click();
   await page.getByLabel("主题筛选").selectOption("生活");
   await expect(page.locator(".library-card")).toHaveCount(2);
   await page.getByRole("button", { name: "随机练一题", exact: true }).click();
@@ -310,14 +385,30 @@ try {
     p4 = qs.find((q) => q.title === "浏览器文字题 4")!;
   const p2 = qs.find((q) => q.title === "浏览器测试照片")!,
     p3 = qs.find((q) => q.title === "浏览器测试讨论")!;
-  await page.getByLabel("添加 Part 1 题目").selectOption(p1.id);
   const another = qs.find((q) => q.part === 1 && q.id !== p1.id)!;
-  await page.getByLabel("添加 Part 1 题目").selectOption(another.id);
+  async function pick(label: string, titles: string[], multi = false) {
+    await page.getByRole("button", { name: label, exact: true }).click();
+    const dialog = page.locator(".question-picker[open]");
+    for (const title of titles) {
+      await dialog.getByRole("searchbox").fill(title);
+      await dialog
+        .getByRole(multi ? "checkbox" : "radio", {
+          name: `选择 ${title}`,
+          exact: true,
+        })
+        .check();
+    }
+    await dialog
+      .getByRole("button", { name: multi ? /加入所选/ : "使用这道题" })
+      .click();
+    await expect(dialog).toHaveCount(0);
+  }
+  await pick("添加 Part 1 题目", [p1.title, another.title], true);
   await page.getByLabel("Part 1 第 2 题上移").click();
-  await page.getByLabel("添加 Part 4 题目").selectOption(p4.id);
-  await page.getByLabel("Part 2 图片 A").selectOption(p2.id);
-  await page.getByLabel("Part 2 图片 B").selectOption(p2.id);
-  await page.getByLabel("Part 3 讨论题").selectOption(p3.id);
+  await pick("添加 Part 4 题目", [p4.title], true);
+  await pick("选择 Part 2 图片 A", [p2.title]);
+  await pick("选择 Part 2 图片 B", [p2.title]);
+  await pick("选择 Part 3 讨论题", [p3.title]);
   await page.screenshot({ path: `${output}/set-editor.png`, fullPage: false });
   await page
     .getByRole("button", { name: "保存并启用题组", exact: true })
@@ -417,7 +508,7 @@ try {
   await page.screenshot({ path: `${output}/library.png`, fullPage: true });
   expect(errors).toEqual([]);
   console.log(
-    "PASS: Part 1–4 editing, PNG upload/composition, fixed followups, speech preparation/listening, set ordering, cached practice, import preview/deduplication, Excel downloads, topic/random selection and mobile layout",
+    "PASS: searchable practice/set pickers, multi-selection, keyboard focus, library pagination/persistence/bulk scope, Part 1–4 editing, composition, speech, import/export and mobile layout",
   );
 } catch (e) {
   console.error(
@@ -426,12 +517,10 @@ try {
     "Alerts:",
     await page.getByRole("alert").allTextContents(),
     "Jobs:",
-    service.speechJobs
-      .list()
-      .map((j) => ({
-        status: j.status,
-        items: j.items.map((i) => ({ status: i.status, error: i.error })),
-      })),
+    service.speechJobs.list().map((j) => ({
+      status: j.status,
+      items: j.items.map((i) => ({ status: i.status, error: i.error })),
+    })),
     "Calls:",
     calls,
   );
