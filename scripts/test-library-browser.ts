@@ -1,9 +1,12 @@
 /** Production UI, synthetic images/audio, in-memory database: no live API calls. */
-import { chromium, expect } from "@playwright/test";
+import { chromium, expect as baseExpect } from "@playwright/test";
 import { preview } from "vite";
 import { once } from "node:events";
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { zipSync, unzipSync, strToU8 } from "fflate";
+import ExcelJS from "exceljs";
+const expect = baseExpect.configure({ timeout: 15000 });
 import ffmpeg from "@ffmpeg-installer/ffmpeg";
 import { Service } from "../apps/local-server/service.ts";
 import { ProviderSettingsStore } from "../apps/local-server/provider-settings.ts";
@@ -60,7 +63,7 @@ const service = new Service(":memory:", settings, async () => {
 let working: Promise<void> = Promise.resolve();
 const timer = setInterval(() => {
   working = service.speechJobs.tick();
-  void working.catch(() => {});
+  void working.catch((e) => console.error("Speech worker failed", e));
 }, 100);
 const server = createApp(service).listen(0, "127.0.0.1");
 await once(server, "listening");
@@ -95,16 +98,16 @@ page.on("response", (r) => {
 });
 try {
   await page.goto("http://127.0.0.1:5175/#/library");
-  await expect(page.locator(".library-card")).toHaveCount(18);
+  await expect(page.locator(".library-card")).toHaveCount(
+    service.library.list().length,
+  );
   await page.getByRole("button", { name: "新建 Part 2", exact: true }).click();
   await page.getByLabel("题名", { exact: true }).fill("浏览器测试照片");
-  await page
-    .getByLabel("选择题图文件")
-    .setInputFiles({
-      name: "photo.png",
-      mimeType: "image/png",
-      buffer: picture,
-    });
+  await page.getByLabel("选择题图文件").setInputFiles({
+    name: "photo.png",
+    mimeType: "image/png",
+    buffer: picture,
+  });
   await expect(page.locator(".library-upload img")).toBeVisible();
   await page
     .getByLabel("考官台词（英文）")
@@ -170,13 +173,11 @@ try {
   await expect(page.locator(".library-heading h1")).toHaveText("题库");
   await page.getByRole("button", { name: "新建 Part 3", exact: true }).click();
   await page.getByLabel("题名", { exact: true }).fill("浏览器测试讨论");
-  await page
-    .getByLabel("选择题图文件")
-    .setInputFiles({
-      name: "options.png",
-      mimeType: "image/png",
-      buffer: picture,
-    });
+  await page.getByLabel("选择题图文件").setInputFiles({
+    name: "options.png",
+    mimeType: "image/png",
+    buffer: picture,
+  });
   await expect(page.locator(".library-upload img")).toBeVisible();
   await page
     .getByLabel("任务情境（英文）")
@@ -193,19 +194,40 @@ try {
       .fill(text);
   }
   await page.getByRole("button", { name: "填入句式模板", exact: true }).click();
+  await page.getByText("用选项图片自动排版", { exact: true }).click();
+  for (const i of [1, 2]) {
+    await page.getByLabel(`选项 ${i} 图片`, { exact: true }).setInputFiles({
+      name: `option${i}.png`,
+      mimeType: "image/png",
+      buffer: picture,
+    });
+    await expect(page.locator(".library-composer small")).toHaveCount(i);
+  }
+  await page.getByRole("button", { name: "生成图卡", exact: true }).click();
+  await expect
+    .poll(() =>
+      page
+        .locator(".library-upload img")
+        .evaluate((im: HTMLImageElement) => im.naturalWidth),
+    )
+    .toBe(880);
+  await expect(
+    page.getByRole("button", { name: "保存并启用", exact: true }),
+  ).toBeEnabled();
   await expect(page.getByLabel("考官台词（英文）")).toContainText(
     "talk together",
   );
-  await page.screenshot({ path: `${output}/part3-editor.png`, fullPage: true });
+  await page
+    .locator(".library-editor")
+    .screenshot({ path: `${output}/part3-editor.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
-  await page.screenshot({
+  await page.locator(".library-editor").screenshot({
     path: `${output}/part3-editor-mobile.png`,
-    fullPage: true,
   });
   await page.getByRole("button", { name: "保存并启用", exact: true }).click();
   await expect(page.locator(".library-editor")).toHaveCount(0);
@@ -241,11 +263,180 @@ try {
   await expect(page.getByAltText("当前练习原图")).toBeVisible();
   await page.getByRole("button", { name: "题库", exact: true }).click();
   await page.setViewportSize({ width: 1280, height: 960 });
+  // Part 1/4 editing, fixed followups and independent practice use the same library.
+  for (const part of [1, 4]) {
+    await page
+      .getByRole("button", { name: `新建 Part ${part}`, exact: true })
+      .click();
+    await page.getByLabel("题名", { exact: true }).fill(`浏览器文字题 ${part}`);
+    await page
+      .getByLabel("考官台词（英文）")
+      .fill(`What do you enjoy about ${part === 1 ? "school" : "travel"}?`);
+    await page.getByLabel("固定追问（可选）").fill("Why do you enjoy it?");
+    await page.getByLabel("主题", { exact: true }).fill("生活");
+    await page.getByRole("button", { name: "保存并启用", exact: true }).click();
+    await expect(page.locator(".library-editor")).toHaveCount(0);
+  }
+  expect(calls).toBe(1);
+  await page.getByLabel("主题筛选").selectOption("生活");
+  await expect(page.locator(".library-card")).toHaveCount(2);
+  await page.getByRole("button", { name: "随机练一题", exact: true }).click();
+  await expect(page).toHaveURL(/part=[14]/);
+  await expect(page.locator(".library-heading")).toHaveCount(0);
+  await page.goto("http://127.0.0.1:5175/#/library");
+  await page.getByRole("searchbox").fill("浏览器文字题 4");
+  card = page.locator(".library-card");
+  await card.locator("summary").click();
+  await card.getByRole("button", { name: "准备语音", exact: true }).click();
+  await expect(page.locator(".library-plan-count strong")).toHaveText("2");
+  await page.getByRole("button", { name: "生成缺失语音", exact: true }).click();
+  await expect(card).toContainText("语音就绪");
+  expect(calls).toBe(3);
+  await card.getByRole("button", { name: "预览 / 试听", exact: true }).click();
+  await page.getByLabel("试听内容").selectOption("followup");
+  await page.getByLabel("显示台词").check();
+  await expect(page.locator(".library-script")).toContainText(
+    "Why do you enjoy it?",
+  );
+  await page.getByRole("button", { name: "重新生成语音", exact: true }).click();
+  await expect(page.locator(".library-plan-count strong")).toHaveText("1");
+  await page.getByRole("button", { name: "生成新版本", exact: true }).click();
+  await expect.poll(() => calls).toBe(4);
+  await page.getByRole("searchbox").fill("");
+  await page.getByRole("button", { name: "新建题组", exact: true }).click();
+  await page.getByLabel("题组名称").fill("浏览器完整题组");
+  const qs = service.library.list(),
+    p1 = qs.find((q) => q.title === "浏览器文字题 1")!,
+    p4 = qs.find((q) => q.title === "浏览器文字题 4")!;
+  const p2 = qs.find((q) => q.title === "浏览器测试照片")!,
+    p3 = qs.find((q) => q.title === "浏览器测试讨论")!;
+  await page.getByLabel("添加 Part 1 题目").selectOption(p1.id);
+  const another = qs.find((q) => q.part === 1 && q.id !== p1.id)!;
+  await page.getByLabel("添加 Part 1 题目").selectOption(another.id);
+  await page.getByLabel("Part 1 第 2 题上移").click();
+  await page.getByLabel("添加 Part 4 题目").selectOption(p4.id);
+  await page.getByLabel("Part 2 图片 A").selectOption(p2.id);
+  await page.getByLabel("Part 2 图片 B").selectOption(p2.id);
+  await page.getByLabel("Part 3 讨论题").selectOption(p3.id);
+  await page.screenshot({ path: `${output}/set-editor.png`, fullPage: false });
+  await page
+    .getByRole("button", { name: "保存并启用题组", exact: true })
+    .click();
+  await expect(page.locator(".library-set-editor")).toHaveCount(0);
+  const set = service.library.sets().find((s) => s.title === "浏览器完整题组")!;
+  expect(set.p1.map((q) => q.id)).toEqual([another.id, p1.id]);
+  // ZIP import preview, duplicate handling, template download and Excel export.
+  await page.getByRole("button", { name: "导入 / 导出", exact: true }).click();
+  const data = Buffer.from(
+    zipSync({
+      "manifest.json": strToU8(
+        JSON.stringify({
+          schemaVersion: 1,
+          questions: [
+            {
+              id: "browser-import",
+              part: 1,
+              title: "批量导入文字题",
+              intro: "What is your favourite food?",
+            },
+          ],
+        }),
+      ),
+    }),
+  );
+  const choose = () =>
+    page.getByLabel("选择题库导入文件").setInputFiles({
+      name: "questions.zip",
+      mimeType: "application/zip",
+      buffer: data,
+    });
+  await choose();
+  await expect(page.locator(".library-table-wrap")).toContainText(
+    "批量导入文字题",
+  );
+  expect(service.library.list().some((q) => q.id === "browser-import")).toBe(
+    false,
+  );
+  await page.getByRole("button", { name: "确认导入草稿", exact: true }).click();
+  await expect(page.locator(".library-transfer-body")).toContainText(
+    "已新增 1",
+  );
+  expect(service.library.get("browser-import").status).toBe("draft");
+  await choose();
+  await expect(page.locator(".library-table-wrap")).toContainText("内容相同");
+  await page.screenshot({
+    path: `${output}/import-preview.png`,
+    fullPage: false,
+  });
+  await page.getByRole("button", { name: "确认导入草稿", exact: true }).click();
+  await expect(page.locator(".library-transfer-body")).toContainText("跳过 1");
+  await page.getByRole("searchbox").fill("批量导入文字题");
+  await page.getByLabel("主题筛选").selectOption("");
+  await expect(
+    page.getByRole("button", { name: "导出 Excel 题包", exact: true }),
+  ).toBeEnabled();
+  await page.screenshot({
+    path: `${output}/before-export.png`,
+    fullPage: false,
+  });
+  const downloadPromise = page.waitForEvent("download").catch(() => null);
+  const exportedResponse = page.waitForResponse((r) =>
+    r.url().endsWith("/api/library/exports"),
+  );
+  await page
+    .getByRole("button", { name: "导出 Excel 题包", exact: true })
+    .click({ timeout: 10000 });
+  const exportResponse = await exportedResponse;
+  expect(exportResponse.status(), await exportResponse.text()).toBe(200);
+  const download = (await downloadPromise)!,
+    files = unzipSync(readFileSync((await download.path())!));
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(
+    Buffer.from(files["questions.xlsx"]) as unknown as ExcelJS.Buffer,
+  );
+  expect(wb.getWorksheet("题目")!.getCell("C2").text).toBe("批量导入文字题");
+  const templatePromise = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "下载 Excel 模板", exact: true })
+    .click();
+  expect((await templatePromise).suggestedFilename()).toBe("questions.xlsx");
+  expect(calls).toBe(4);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: `${output}/import-mobile.png`,
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1280, height: 960 });
+  await page.getByRole("button", { name: "导入 / 导出", exact: true }).click();
+  await page.getByRole("searchbox").fill("浏览器");
   await page.screenshot({ path: `${output}/library.png`, fullPage: true });
   expect(errors).toEqual([]);
   console.log(
-    "PASS: Part 2/3 editing, PNG upload, preview, speech preparation/listening, set assignment, cached practice, preflight without empty session and mobile layout",
+    "PASS: Part 1–4 editing, PNG upload/composition, fixed followups, speech preparation/listening, set ordering, cached practice, import preview/deduplication, Excel downloads, topic/random selection and mobile layout",
   );
+} catch (e) {
+  console.error(
+    "Browser errors:",
+    errors,
+    "Alerts:",
+    await page.getByRole("alert").allTextContents(),
+    "Jobs:",
+    service.speechJobs
+      .list()
+      .map((j) => ({
+        status: j.status,
+        items: j.items.map((i) => ({ status: i.status, error: i.error })),
+      })),
+    "Calls:",
+    calls,
+  );
+  await page.screenshot({ path: `${output}/failure.png`, fullPage: false });
+  throw e;
 } finally {
   clearInterval(timer);
   await working;

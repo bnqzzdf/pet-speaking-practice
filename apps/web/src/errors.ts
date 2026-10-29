@@ -6,7 +6,32 @@ const messages: Record<string, string> = {
   IMAGE_HASH_MISMATCH: "原题图片与导入清单不一致，请恢复原图后再启动迁移。",
   INVALID_QUESTION: "请检查题名、台词和选项，选项不能为空。",
   QUESTION_INCOMPLETE:
-    "请填写台词并上传图片；Part 3 还需情境、讨论目标和至少两个不同的选项。",
+    "请填写台词；Part 2/3 需图片，Part 3 还需情境、讨论目标和至少两个不同的选项。",
+  COMPOSITION_OUTDATED: "选项或图片已改变，请重新生成图卡后启用。",
+  INVALID_SET: "请检查题组名称与题目，同一部分不能重复选题。",
+  SET_INCOMPLETE: "请为题组选择 Part 1、Part 2 A/B、Part 3 和 Part 4 题目。",
+  SET_QUESTION_INVALID: "题目与所选部分不符或尚未启用，请检查题组。",
+  IMPORT_SIZE_LIMIT:
+    "文件过大：ZIP 最大 50 MB，解压后最大 200 MB、500 个文件。",
+  IMPORT_UNSAFE_PATH:
+    "包内路径不正确，请使用 images/photo.png 这样的相对路径。",
+  IMPORT_DUPLICATE_FILE: "压缩包中存在重名文件，请调整后重试。",
+  IMPORT_INVALID_ARCHIVE: "无法读取压缩包，请重新压缩为 ZIP。",
+  IMPORT_WORKBOOK_UNSUPPORTED:
+    "请使用模板，不要在表格中嵌入图片、宏或外部链接。",
+  IMPORT_INVALID_WORKBOOK: "无法读取表格，请保存为 XLSX 后重试。",
+  IMPORT_WORKBOOK_LAYOUT: "请保留模板的“题目”工作表及列名，最多导入 1000 题。",
+  IMPORT_FORMULAS_UNSUPPORTED: "请将公式替换为纯文本后导入。",
+  IMPORT_WORKBOOK_CELL: "请使用纯文本单元格，不要添加超链接或错误值。",
+  IMPORT_TOO_MANY: "待确认的导入过多，请取消旧预览或一小时后重试。",
+  IMPORT_MANIFEST_REQUIRED:
+    "ZIP 根目录需包含 manifest.json 或 questions.xlsx，二选一。",
+  IMPORT_MANIFEST_INVALID: "题目清单格式不正确，请参考导出的 JSON 文件。",
+  IMPORT_EMPTY: "请填写 1–1000 道题目。",
+  IMPORT_EXPIRED: "导入预览已过期，请重新上传。",
+  IMPORT_CHOICES_INVALID: "请选择有效的导入方式或需要导出的题目。",
+  IMPORT_HAS_ERRORS: "请先修正预览中的错误，再重新上传。",
+  LIBRARY_EXPORT_TOO_LARGE: "题包超过导入上限，请减少所选题目后分批导出。",
   QUESTION_UNAVAILABLE: "这道题目已不可用，请刷新题库。",
   QUESTION_VERSION_CONFLICT: "题目或声音配置已更新，请重新加载并核对后再试。",
   INVALID_SPEECH_JOB: "请选择需要准备语音的题目。",

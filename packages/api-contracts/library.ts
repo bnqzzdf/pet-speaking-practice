@@ -2,7 +2,7 @@ export type LibraryStatus = "draft" | "enabled" | "archived";
 export interface LibraryQuestion {
   id: string;
   version: number;
-  part: 2 | 3;
+  part: 1 | 2 | 3 | 4;
   title: string;
   intro: string;
   assetId: string;
@@ -14,6 +14,31 @@ export interface LibraryQuestion {
   notes: string;
   status: LibraryStatus;
   updatedAt: number;
+  followup?: string;
+  optionImages?: string[];
+  compositionKey?: string;
+}
+export interface LibrarySetSummary {
+  id: string;
+  title: string;
+  version: string;
+  status: LibraryStatus;
+  p1: string[];
+  p2Sides: Partial<Record<"A" | "B", string>>;
+  p3: string;
+  p4: string[];
+  available: boolean;
+}
+export interface ImportPreview {
+  id: string;
+  entries: {
+    key: string;
+    title: string;
+    part: number;
+    kind: "new" | "duplicate" | "conflict";
+    currentVersion?: number;
+  }[];
+  errors: string[];
 }
 export interface SpeechProfile {
   model: string;

@@ -60,9 +60,12 @@ export class Service {
     this.db = new DatabaseSync(path);
     if (
       existed &&
-      !this.db
+      (!this.db
         .prepare("SELECT 1 FROM sqlite_master WHERE name='library_meta'")
-        .get()
+        .get() ||
+        !this.db
+          .prepare("SELECT 1 FROM library_meta WHERE key='text-questions-v2'")
+          .get())
     ) {
       const backup = `${path}.before-library-${Date.now()}.sqlite`;
       this.db.exec(`VACUUM INTO '${backup.replaceAll("'", "''")}'`);

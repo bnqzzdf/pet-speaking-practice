@@ -104,7 +104,7 @@ async function bytesHash(blob: Blob) {
 function App({ selection }: { selection?: { id: string; part: string } }) {
   const [s, setS] = useState<View | null>(null),
     [sets, setSets] = useState<
-      { id: string; title: string; singlePart?: 2 | 3 }[]
+      { id: string; title: string; singlePart?: 1 | 2 | 3 | 4 }[]
     >([]),
     [setId, setSetId] = useState(selection?.id ?? "SET-00"),
     [part, setPart] = useState(selection?.part ?? "0"),

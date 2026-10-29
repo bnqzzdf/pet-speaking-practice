@@ -20,8 +20,10 @@ export interface SetPack {
   p3: Card & { options: string[]; situation?: string; goal?: string };
   p4: Question[];
   p2Sides?: Partial<Record<"A" | "B", string>>;
-  singlePart?: 2 | 3;
+  singlePart?: 1 | 2 | 3 | 4;
   version?: string;
+  status?: "draft" | "enabled" | "archived";
+  setRevision?: number;
 }
 export type Phase =
   | "WAIT_IMAGE"

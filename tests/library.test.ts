@@ -452,7 +452,41 @@ test("durable queue resumes after restart; migration backs up a legacy DB and st
       ].intro.length > 0,
       true,
     );
-    assert.equal(f.service.library.list().length, 18);
+    assert.equal(
+      f.service.library.list().filter((q) => q.part === 2 || q.part === 3)
+        .length,
+      18,
+    );
+    assert.ok(f.service.library.list().some((q) => q.part === 1));
+    assert.ok(f.service.library.list().some((q) => q.part === 4));
+    // Simulate the already-shipped phase-one schema, then upgrade text questions once.
+    const total = f.service.library.list().length;
+    const oldPack = JSON.stringify(
+      f.service.pack(f.service.read(old.state.id)),
+    );
+    f.service.db.exec(
+      "DELETE FROM library_meta WHERE key='text-questions-v2'; DELETE FROM library_question_versions WHERE id IN (SELECT id FROM library_questions WHERE json_extract(data,'$.part') IN (1,4)); DELETE FROM library_questions WHERE json_extract(data,'$.part') IN (1,4);",
+    );
+    const backups = readdirSync(dir).filter((n) =>
+      n.includes("before-library"),
+    ).length;
+    f.service.db.close();
+    f = fixture(join(dir, "legacy.sqlite"));
+    assert.equal(f.service.library.list().length, total);
+    assert.equal(
+      JSON.stringify(f.service.pack(f.service.read(old.state.id))),
+      oldPack,
+    );
+    assert.equal(
+      readdirSync(dir).filter((n) => n.includes("before-library")).length,
+      backups + 1,
+    );
+    f.service.db.close();
+    f = fixture(join(dir, "legacy.sqlite"));
+    assert.equal(
+      readdirSync(dir).filter((n) => n.includes("before-library")).length,
+      backups + 1,
+    );
   } finally {
     f.service.db.close();
     rmSync(dir, { recursive: true, force: true });

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type {
   LibraryQuestion,
+  LibrarySetSummary,
   SpeechPlan,
   SpeechJob,
 } from "../../../packages/api-contracts/library";
@@ -10,20 +11,17 @@ import type { ProviderSettings } from "../../../packages/api-contracts/providers
 import { errorMessage } from "./errors";
 import { libraryRequest as api, libraryBlob } from "./library-api";
 import "./library.css";
+import { LibraryTransferPanel } from "./library-transfer-panel";
+import { LibrarySetEditor } from "./library-set-editor";
+import { LibraryComposer } from "./library-composer";
 
 type Question = LibraryQuestion & {
   audioId?: string | null;
+  followupAudioId?: string | null;
   reviewedAt?: number | null;
   speechStatus?: "ready" | "preparing" | "failed" | "outdated" | "missing";
 };
-type SetSummary = {
-  id: string;
-  title: string;
-  version: string;
-  p2Sides: { A: string; B: string };
-  p3: string;
-  available: boolean;
-};
+type SetSummary = LibrarySetSummary;
 type Plan = SpeechPlan & { configVersion: number };
 const statuses = { draft: "草稿", enabled: "已启用", archived: "已归档" };
 const jobNames = {
@@ -35,7 +33,7 @@ const jobNames = {
 };
 const p2Template =
   "Now I'd like you to talk on your own about something. Here is a photograph. Please tell us what you can see in the photograph.";
-const empty = (part: 2 | 3): Question => ({
+const empty = (part: 1 | 2 | 3 | 4): Question => ({
   id: "",
   version: 1,
   part,
@@ -87,14 +85,21 @@ function AssetImage({ id, title }: { id: string; title: string }) {
 export function LibraryPage({
   onPractice,
 }: {
-  onPractice: (id: string, part: 2 | 3) => void;
+  onPractice: (id: string, part: 0 | 1 | 2 | 3 | 4) => void;
 }) {
   const [questions, setQuestions] = useState<Question[]>([]),
     [sets, setSets] = useState<SetSummary[]>([]);
   const [jobs, setJobs] = useState<SpeechJob[]>([]),
     [settings, setSettings] = useState<ProviderSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editingSet, setSetEditing] = useState<SetSummary | null | undefined>(
+    undefined,
+  );
+  const [previewScript, setPreviewScript] = useState<"main" | "followup">(
+    "main",
+  );
   const [filter, setFilter] = useState("all"),
+    [topic, setTopic] = useState(""),
     [search, setSearch] = useState(""),
     [showArchived, setShowArchived] = useState(false);
   const [selected, setSelected] = useState<string[]>([]),
@@ -124,11 +129,9 @@ export function LibraryPage({
     else if (!anyModal) modal.current?.close();
   }, [anyModal]);
   async function load() {
-    const [q, s, j] = await Promise.all([
-      api("/questions"),
-      api("/sets"),
-      api("/speech/jobs"),
-    ]);
+    // Read job state first: a completed job must never stop polling with older question readiness.
+    const j = await api("/speech/jobs");
+    const [q, s] = await Promise.all([api("/questions"), api("/sets")]);
     setQuestions(q);
     setSets(s);
     setJobs(j);
@@ -170,6 +173,7 @@ export function LibraryPage({
     }
   }
   function edit(q: Question) {
+    setSetEditing(undefined);
     setEditing(structuredClone(q));
     setNotice("");
     setTimeout(() => {
@@ -196,7 +200,7 @@ export function LibraryPage({
     if (!image) return;
     if (image.size > 10 * 1024 * 1024) throw Error("图片不能超过 10 MB。");
     const result = await api("/assets", image);
-    update({ assetId: result.id });
+    update({ assetId: result.id, optionImages: [], compositionKey: "" });
   }
   async function prepare(scope: object, force = false) {
     setPlan({ data: await api("/speech/plan", scope), scope, force });
@@ -218,13 +222,23 @@ export function LibraryPage({
     (q) =>
       (showArchived || q.status !== "archived") &&
       (filter === "all" || filter === "sets" || String(q.part) === filter) &&
+      (!topic ||
+        q.tags
+          .split(/[,，;；]/)
+          .map((s) => s.trim())
+          .includes(topic)) &&
       `${q.title} ${q.tags} ${q.intro}`
         .toLowerCase()
         .includes(search.toLowerCase()),
   );
   const previewSaved =
     !!preview?.id &&
-    questions.some((q) => q.id === preview.id && q.intro === preview.intro);
+    questions.some(
+      (q) =>
+        q.id === preview.id &&
+        q.intro === preview.intro &&
+        q.followup === preview.followup,
+    );
   return (
     <main className="app-shell library-shell">
       <header className="site-header">
@@ -250,6 +264,13 @@ export function LibraryPage({
         <h1>题库</h1>
         <div className="library-actions">
           <button
+            className="quiet-button"
+            disabled={busy}
+            onClick={() => edit(empty(1))}
+          >
+            新建 Part 1
+          </button>
+          <button
             className="outline-button"
             disabled={busy}
             onClick={() => edit(empty(2))}
@@ -262,6 +283,22 @@ export function LibraryPage({
             onClick={() => edit(empty(3))}
           >
             新建 Part 3
+          </button>
+          <button
+            className="quiet-button"
+            disabled={busy}
+            onClick={() => edit(empty(4))}
+          >
+            新建 Part 4
+          </button>
+          <button
+            className="outline-button"
+            onClick={() => {
+              setEditing(null);
+              setSetEditing(null);
+            }}
+          >
+            新建题组
           </button>
         </div>
       </div>
@@ -295,54 +332,62 @@ export function LibraryPage({
               void action(() => save(editing));
             }}
           >
-            <div className="library-editor-grid">
-              <div>
-                <div
-                  className="library-upload"
-                  tabIndex={0}
-                  role="group"
-                  aria-label="上传题图"
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    void action(() => upload(e.dataTransfer.files[0]));
-                  }}
-                  onPaste={(e) => {
-                    const image = [...e.clipboardData.files].find((f) =>
-                      f.type.startsWith("image/"),
-                    );
-                    if (image) {
+            <div
+              className={
+                editing.part === 1 || editing.part === 4
+                  ? "library-text-editor"
+                  : "library-editor-grid"
+              }
+            >
+              {(editing.part === 2 || editing.part === 3) && (
+                <div>
+                  <div
+                    className="library-upload"
+                    tabIndex={0}
+                    role="group"
+                    aria-label="上传题图"
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
                       e.preventDefault();
-                      void action(() => upload(image));
-                    }
-                  }}
-                >
-                  <AssetImage id={editing.assetId} title={editing.title} />
-                  <button
-                    type="button"
-                    className="outline-button"
-                    disabled={busy}
-                    onClick={() => file.current?.click()}
-                  >
-                    {editing.assetId ? "更换图片" : "上传图片"}
-                  </button>
-                  <span className="library-hint">
-                    JPG / PNG / WebP · 最大 10 MB
-                  </span>
-                  <input
-                    ref={file}
-                    type="file"
-                    aria-label="选择题图文件"
-                    accept="image/jpeg,image/png,image/webp"
-                    hidden
-                    onChange={(e) => {
-                      const image = e.target.files?.[0];
-                      e.target.value = "";
-                      void action(() => upload(image));
+                      void action(() => upload(e.dataTransfer.files[0]));
                     }}
-                  />
+                    onPaste={(e) => {
+                      const image = [...e.clipboardData.files].find((f) =>
+                        f.type.startsWith("image/"),
+                      );
+                      if (image) {
+                        e.preventDefault();
+                        void action(() => upload(image));
+                      }
+                    }}
+                  >
+                    <AssetImage id={editing.assetId} title={editing.title} />
+                    <button
+                      type="button"
+                      className="outline-button"
+                      disabled={busy}
+                      onClick={() => file.current?.click()}
+                    >
+                      {editing.assetId ? "更换图片" : "上传图片"}
+                    </button>
+                    <span className="library-hint">
+                      JPG / PNG / WebP · 最大 10 MB
+                    </span>
+                    <input
+                      ref={file}
+                      type="file"
+                      aria-label="选择题图文件"
+                      accept="image/jpeg,image/png,image/webp"
+                      hidden
+                      onChange={(e) => {
+                        const image = e.target.files?.[0];
+                        e.target.value = "";
+                        void action(() => upload(image));
+                      }}
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
               <div className="library-fields">
                 <label>
                   题名
@@ -396,6 +441,9 @@ export function LibraryPage({
                                 options: editing.options.filter(
                                   (_, n) => n !== i,
                                 ),
+                                optionImages: editing.optionImages?.filter(
+                                  (_, n) => n !== i,
+                                ),
                               })
                             }
                           >
@@ -414,6 +462,12 @@ export function LibraryPage({
                         ＋ 添加选项
                       </button>
                     </fieldset>
+                    <LibraryComposer
+                      key={editing.id}
+                      question={editing}
+                      onChange={update}
+                      onBusy={setBusy}
+                    />
                   </>
                 )}
                 <label>
@@ -425,20 +479,33 @@ export function LibraryPage({
                     onChange={(e) => update({ intro: e.target.value })}
                   />
                 </label>
-                <button
-                  type="button"
-                  className="quiet-button library-template"
-                  onClick={() =>
-                    update({
-                      intro:
-                        editing.part === 2
-                          ? p2Template
-                          : `Now, in this part of the test you're going to talk about something together. ${editing.situation.trim()} Here are some ideas. ${editing.goal.trim()} All right? Now, talk together.`,
-                    })
-                  }
-                >
-                  填入句式模板
-                </button>
+                {(editing.part === 2 || editing.part === 3) && (
+                  <button
+                    type="button"
+                    className="quiet-button library-template"
+                    onClick={() =>
+                      update({
+                        intro:
+                          editing.part === 2
+                            ? p2Template
+                            : `Now, in this part of the test you're going to talk about something together. ${editing.situation.trim()} Here are some ideas. ${editing.goal.trim()} All right? Now, talk together.`,
+                      })
+                    }
+                  >
+                    填入句式模板
+                  </button>
+                )}
+                {(editing.part === 1 || editing.part === 4) && (
+                  <label>
+                    固定追问（可选）
+                    <textarea
+                      rows={3}
+                      maxLength={6000}
+                      value={editing.followup ?? ""}
+                      onChange={(e) => update({ followup: e.target.value })}
+                    />
+                  </label>
+                )}
                 <label>
                   主题
                   <input
@@ -502,12 +569,30 @@ export function LibraryPage({
           </form>
         </section>
       )}
+      {editingSet !== undefined && (
+        <LibrarySetEditor
+          key={editingSet?.id ?? "new"}
+          initial={editingSet}
+          questions={questions}
+          onSaved={load}
+          onClose={() => setSetEditing(undefined)}
+        />
+      )}
+      <LibraryTransferPanel
+        ids={selected.length ? selected : visible.map((q) => q.id)}
+        onImported={async () => {
+          setSelected([]);
+          await load();
+        }}
+      />
       <div className="library-toolbar">
         <div className="library-tabs" aria-label="题库筛选">
           {[
             ["all", "全部"],
+            ["1", "Part 1"],
             ["2", "Part 2"],
             ["3", "Part 3"],
+            ["4", "Part 4"],
             ["sets", "题组"],
           ].map(([value, label]) => (
             <button
@@ -529,6 +614,47 @@ export function LibraryPage({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        {filter !== "sets" && (
+          <>
+            <select
+              aria-label="主题筛选"
+              value={topic}
+              onChange={(e) => {
+                setTopic(e.target.value);
+                setSelected([]);
+              }}
+            >
+              <option value="">全部主题</option>
+              {[
+                ...new Set(
+                  questions.flatMap((q) =>
+                    q.tags
+                      .split(/[,，;；]/)
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  ),
+                ),
+              ]
+                .sort()
+                .map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+            </select>
+            <button
+              className="quiet-button"
+              disabled={!visible.some((q) => q.status === "enabled")}
+              onClick={() => {
+                const pool = visible.filter((q) => q.status === "enabled");
+                const q = pool[Math.floor(Math.random() * pool.length)];
+                if (q) onPractice(`question:${q.id}`, q.part);
+              }}
+            >
+              随机练一题
+            </button>
+          </>
+        )}
         <button
           className="outline-button"
           disabled={busy}
@@ -580,7 +706,11 @@ export function LibraryPage({
             .map((s) => (
               <article key={s.id}>
                 <h2>{s.title}</h2>
-                {!s.available && <p>含已归档题目，请替换后练习。</p>}
+                <p>
+                  {statuses[s.status]} · Part 1：{s.p1.length} 题 · Part 4：
+                  {s.p4.length} 题
+                </p>
+                {!s.available && <p>题组尚未启用或包含不完整、已归档题目。</p>}
                 <p>
                   Part 2 A：
                   {questions.find((q) => q.id === s.p2Sides?.A)?.title}
@@ -590,13 +720,31 @@ export function LibraryPage({
                   {questions.find((q) => q.id === s.p2Sides?.B)?.title}
                 </p>
                 <p>Part 3：{questions.find((q) => q.id === s.p3)?.title}</p>
-                <button
-                  className="outline-button"
-                  disabled={busy || !s.available}
-                  onClick={() => void action(() => prepare({ setId: s.id }))}
-                >
-                  准备题组语音
-                </button>
+                <div className="library-actions">
+                  <button
+                    className="primary"
+                    disabled={!s.available}
+                    onClick={() => onPractice(s.id, 0)}
+                  >
+                    练习题组
+                  </button>
+                  <button
+                    className="quiet-button"
+                    onClick={() => {
+                      setEditing(null);
+                      setSetEditing(s);
+                    }}
+                  >
+                    编辑题组
+                  </button>
+                  <button
+                    className="outline-button"
+                    disabled={busy || !s.available}
+                    onClick={() => void action(() => prepare({ setId: s.id }))}
+                  >
+                    准备题组语音
+                  </button>
+                </div>
               </article>
             ))}
         </div>
@@ -605,7 +753,13 @@ export function LibraryPage({
           {visible.map((q) => (
             <article className="library-card" key={q.id}>
               <div className="library-card-picture">
-                <AssetImage id={q.assetId} title={q.title} />
+                {q.part === 1 || q.part === 4 ? (
+                  <p className="library-text-card">
+                    {q.intro || "尚未填写台词"}
+                  </p>
+                ) : (
+                  <AssetImage id={q.assetId} title={q.title} />
+                )}
                 <label className="library-card-select">
                   <input
                     type="checkbox"
@@ -625,8 +779,12 @@ export function LibraryPage({
                 <div className="library-card-meta">
                   <span>Part {q.part}</span>
                   <span>{statuses[q.status]}</span>
-                  <span className={q.audioId ? "library-ready" : ""}>
-                    {q.audioId
+                  <span
+                    className={
+                      q.speechStatus === "ready" ? "library-ready" : ""
+                    }
+                  >
+                    {q.speechStatus === "ready"
                       ? q.reviewedAt
                         ? "已试听"
                         : "语音就绪"
@@ -799,9 +957,25 @@ export function LibraryPage({
         {preview && (
           <>
             <h2>{preview.title || "题目预览"}</h2>
-            <div className="library-preview-image">
-              <AssetImage id={preview.assetId} title={preview.title} />
-            </div>
+            {(preview.part === 2 || preview.part === 3) && (
+              <div className="library-preview-image">
+                <AssetImage id={preview.assetId} title={preview.title} />
+              </div>
+            )}
+            {preview.followup && (
+              <label>
+                试听内容
+                <select
+                  value={previewScript}
+                  onChange={(e) =>
+                    setPreviewScript(e.target.value as "main" | "followup")
+                  }
+                >
+                  <option value="main">主问题</option>
+                  <option value="followup">固定追问</option>
+                </select>
+              </label>
+            )}
             <label className="library-caption-switch">
               <input
                 type="checkbox"
@@ -812,7 +986,9 @@ export function LibraryPage({
             </label>
             {captions && (
               <p className="library-script">
-                {preview.intro || "尚未填写台词"}
+                {(preview.followup && previewScript === "followup"
+                  ? preview.followup
+                  : preview.intro) || "尚未填写台词"}
               </p>
             )}
             {preview.part === 3 && (
@@ -834,6 +1010,7 @@ export function LibraryPage({
                     void action(async () => {
                       const result: Plan = await api("/speech/plan", {
                         questionIds: [preview.id],
+                        script: preview.followup ? previewScript : "main",
                       });
                       const id = result.items[0]?.audioId;
                       if (!id) throw Error("请先准备这道题的语音。");
@@ -849,7 +1026,15 @@ export function LibraryPage({
                   onClick={() => {
                     const id = preview.id;
                     setPreview(null);
-                    void action(() => prepare({ questionIds: [id] }, true));
+                    void action(() =>
+                      prepare(
+                        {
+                          questionIds: [id],
+                          script: preview.followup ? previewScript : "main",
+                        },
+                        true,
+                      ),
+                    );
                   }}
                 >
                   重新生成语音
@@ -936,8 +1121,9 @@ export function LibraryPage({
               </label>
             )}
             <p>
-              替换题组中的 Part {assign.part}
-              {assign.part === 2 ? ` 图片 ${side}` : " 讨论题"}
+              {assign.part === 1 || assign.part === 4
+                ? `添加到 Part ${assign.part} 末尾`
+                : `替换题组中的 Part ${assign.part}${assign.part === 2 ? ` 图片 ${side}` : " 讨论题"}`}
               ，已有练习记录保留原题。
             </p>
             <button
@@ -956,7 +1142,9 @@ export function LibraryPage({
                 })
               }
             >
-              加入并替换
+              {assign.part === 1 || assign.part === 4
+                ? "加入题组"
+                : "加入并替换"}
             </button>
           </>
         )}

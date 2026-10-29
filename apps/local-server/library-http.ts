@@ -1,9 +1,12 @@
 import express from "express";
 import { createSession, DomainError } from "../../packages/exam-core/index.ts";
 import type { Service } from "./service.ts";
+import { LibraryTransfer } from "./library-transfer.ts";
+import { readFileSync } from "node:fs";
 
 export function libraryRoutes(service: Service) {
   const router = express.Router();
+  const transfer = new LibraryTransfer(service.db, service.library);
   router.use((req, res, next) => {
     if (
       req.headers["x-pet-library"] !== "1" ||
@@ -46,7 +49,7 @@ export function libraryRoutes(service: Service) {
         ...(q.followup ? [q.followup] : []),
       ]);
       texts.push(...Object.values(pack.p2).map((q) => q.intro));
-      if (pack.singlePart !== 2) texts.push(pack.p3.intro);
+      if (!pack.singlePart || pack.singlePart === 3) texts.push(pack.p3.intro);
     } else if (body.all === true) {
       // Include legacy Part 1/4 and both Part 2 sides, as well as independent questions.
       for (const p of service.packs) {
@@ -57,15 +60,18 @@ export function libraryRoutes(service: Service) {
           ]),
         );
         texts.push(...Object.values(p.p2).map((q) => q.intro));
-        if (p.singlePart !== 2) texts.push(p.p3.intro);
+        if (!p.singlePart || p.singlePart === 3) texts.push(p.p3.intro);
       }
     } else if (
       Array.isArray(body.questionIds) &&
       body.questionIds.length <= 1000
     ) {
-      texts = body.questionIds.map((id) => {
+      texts = body.questionIds.flatMap((id) => {
         if (typeof id !== "string") throw new DomainError("INVALID_QUESTION");
-        return service.library.get(id).intro;
+        const q = service.library.get(id);
+        if (body.script === "main") return [q.intro];
+        if (body.script === "followup") return q.followup ? [q.followup] : [];
+        return [q.intro, ...(q.followup ? [q.followup] : [])];
       });
     } else throw new DomainError("INVALID_SPEECH_JOB");
     if (!texts.length || texts.some((t) => !t.trim()))
@@ -86,13 +92,31 @@ export function libraryRoutes(service: Service) {
         const audioId = q.intro
           ? service.conversations.cached(profile, q.intro)
           : null;
+        const followupAudioId = q.followup
+          ? service.conversations.cached(profile, q.followup)
+          : null;
+        const ready = !!audioId && (!q.followup || !!followupAudioId);
         const review = audioId
           ? (service.db
               .prepare("SELECT reviewed_at FROM speech_reviews WHERE audio=?")
               .get(audioId) as { reviewed_at: number } | undefined)
           : undefined;
-        const job = jobs.find((j) => j.items.some((i) => i.text === q.intro));
-        const speechStatus = audioId
+        const followupReview = followupAudioId
+          ? (service.db
+              .prepare("SELECT reviewed_at FROM speech_reviews WHERE audio=?")
+              .get(followupAudioId) as { reviewed_at: number } | undefined)
+          : undefined;
+        const reviewedAt =
+          review && (!q.followup || followupReview)
+            ? Math.min(
+                review.reviewed_at,
+                followupReview?.reviewed_at ?? review.reviewed_at,
+              )
+            : null;
+        const job = jobs.find((j) =>
+          j.items.some((i) => i.text === q.intro || i.text === q.followup),
+        );
+        const speechStatus = ready
           ? "ready"
           : job && ["queued", "running"].includes(job.status)
             ? "preparing"
@@ -108,8 +132,9 @@ export function libraryRoutes(service: Service) {
         return {
           ...q,
           audioId,
+          followupAudioId,
           speechStatus,
-          reviewedAt: review?.reviewed_at ?? null,
+          reviewedAt,
         };
       }),
     );
@@ -143,11 +168,12 @@ export function libraryRoutes(service: Service) {
         id: p.id,
         title: p.title,
         version: p.version,
+        status: p.status ?? "enabled",
+        p1: p.p1.map((q) => q.id),
+        p4: p.p4.map((q) => q.id),
         p2Sides: p.p2Sides,
         p3: p.p3.id,
-        available: [...Object.keys(p.p2), p.p3.id].every(
-          (id) => service.library.get(id).status !== "archived",
-        ),
+        available: service.library.available(p),
       })),
     ),
   );
@@ -162,6 +188,52 @@ export function libraryRoutes(service: Service) {
     ),
   );
   router.post("/speech/plan", (req, res) => res.json(plan(req.body)));
+  router.post("/sets", (req, res) =>
+    res.status(201).json(service.library.saveSet(req.body)),
+  );
+  router.put("/sets/:id", (req, res) =>
+    res.json(service.library.saveSet(req.body, req.params.id)),
+  );
+  router.post(
+    "/imports",
+    express.raw({
+      type: [
+        "application/zip",
+        "application/octet-stream",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      ],
+      limit: "50mb",
+    }),
+    async (req, res) => {
+      res.json(
+        await transfer.preview(
+          req.body,
+          String(req.headers["x-filename"] ?? "questions.zip"),
+        ),
+      );
+    },
+  );
+  router.post("/imports/:id/commit", (req, res) =>
+    res.json(transfer.commit(req.params.id, req.body.choices)),
+  );
+  router.delete("/imports/:id", (req, res) => {
+    transfer.discard(req.params.id);
+    res.json({ discarded: true });
+  });
+  router.post("/exports", async (req, res) =>
+    res
+      .attachment(
+        `pet-questions-${req.body.format === "xlsx" ? "excel" : "json"}.zip`,
+      )
+      .type("application/zip")
+      .send(await transfer.export(req.body.ids, req.body.format)),
+  );
+  router.get("/template", (_req, res) =>
+    res
+      .attachment("questions.xlsx")
+      .type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+      .send(readFileSync("content/templates/questions.xlsx")),
+  );
   router.post("/speech/jobs", (req, res) => {
     const current = plan(req.body);
     if (

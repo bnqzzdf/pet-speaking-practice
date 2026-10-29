@@ -306,7 +306,9 @@ export function createApp(service: Service) {
             err instanceof DomainError || err instanceof ProviderError
               ? err.code
               : (err as { type?: string }).type === "entity.too.large"
-                ? "IMAGE_SIZE_LIMIT"
+                ? _req.path.startsWith("/api/library/imports")
+                  ? "IMPORT_SIZE_LIMIT"
+                  : "IMAGE_SIZE_LIMIT"
                 : "INTERNAL_ERROR",
         });
     },
