@@ -90,6 +90,70 @@ test("record library keeps old sessions without exposing credentials and exclude
   }
 });
 
+test("Part 3 exports keep the task once and retain every candidate turn", () => {
+  const f = fixture();
+  try {
+    const { state } = f.service.create("SET-00", "d", "single", 3, "A", true);
+    const s = f.service.read(state.id);
+    const questionId = f.service.pack(s).p3.id;
+    s.phase = "PROMPT";
+    f.service.save(s);
+    s.turns = ["I prefer the bus.", "Yes, it is cheaper."].map((text, i) => ({
+      id: `discussion-${i}`,
+      part: 3,
+      questionId,
+      status: "answered" as const,
+      text,
+      recordingIds: [],
+      synthetic: true,
+      excluded: false,
+      followup: false,
+    }));
+    s.phase = "FINISHED";
+    f.service.save(s);
+    const prompt = f.service.pack(s).p3.intro;
+    const verify = () => {
+      const detail = f.records.detail(s.id);
+      const markdown = f.records.markdown(detail);
+      assert.equal(markdown.split(prompt).length - 1, 1);
+      assert.ok(!markdown.includes(`题目：${prompt}`));
+      assert.equal(
+        detail.entries.filter((e) => e.role === "candidate").length,
+        2,
+      );
+      for (const t of s.turns) assert.ok(markdown.includes(t.text));
+      // Keep the task association in machine-readable exports.
+      assert.ok(detail.entries.every((e) => e.questionText === prompt));
+    };
+    verify();
+    // Older records have turns without conversation_messages.
+    f.service.db
+      .prepare("DELETE FROM conversation_messages WHERE session=?")
+      .run(s.id);
+    verify();
+    // Existing examiner context must also prevent duplicate reconstruction.
+    f.service.conversations.put(s.id, {
+      id: "discussion-prompt",
+      role: "examiner",
+      part: 3,
+      questionId,
+      text: prompt,
+      source: "script",
+      status: "completed",
+      createdAt: Date.now(),
+      playedMs: 0,
+      recordingIds: [],
+    });
+    verify();
+    assert.equal(
+      f.records.markdown(f.records.detail(f.id)).includes("题目："),
+      true,
+    );
+  } finally {
+    f.service.db.close();
+  }
+});
+
 test("assessment ZIP maps all audio and images to dialogue, preserves bytes and never contains tokens", async () => {
   const f = fixture();
   try {

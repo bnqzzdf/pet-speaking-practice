@@ -990,11 +990,14 @@ export class Service {
       s.deviceId !== device ||
       s.epoch !== epoch ||
       s.phase !== "LIVE_DISCUSSION" ||
-      !s.providerConfig?.voice?.live ||
+      !(
+        s.providerConfig?.voice?.live ||
+        s.providerConfig?.realtime?.provider === "qwen"
+      ) ||
       s.syntheticMode
     )
       throw new DomainError("STALE_LIVE_SESSION", 409);
-    this.providers.voiceConfig(s.providerConfig);
+    this.providers.liveConfig(s.providerConfig!);
     return s;
   }
   startLiveTurn(id: string, device: string, epoch: number) {
@@ -1111,8 +1114,10 @@ export class Service {
         .run(
           recording,
           text,
-          s.providerConfig?.voice?.liveModel ?? "gemini-live",
-          "gemini",
+          s.providerConfig?.realtime?.model ??
+            s.providerConfig?.voice?.liveModel ??
+            "gemini-live",
+          s.providerConfig?.realtime?.provider ?? "gemini",
           "live",
           "live-transcript",
         );

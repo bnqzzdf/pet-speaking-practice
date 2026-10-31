@@ -55,7 +55,16 @@ const messages: Record<string, string> = {
   LIVE_CONNECTION_LOST:
     "实时语音连接已中断，已保存录音保留在本机，请恢复讨论。",
   LIVE_PROVIDER_ERROR:
-    "Gemini Live 未接受请求，请检查实时模型、密钥和账号权限。",
+    "实时语音服务未接受请求，请检查实时模型、密钥和账号权限。",
+  QWEN_KEY_REQUIRED: "请在 API 设置的“Part 3 实时搭档”中填写百炼 API Key。",
+  INVALID_QWEN_ENDPOINT:
+    "请填写北京或新加坡业务空间的百炼地址，可直接粘贴 compatible-mode/v1 地址。",
+  QWEN_CONNECTION_FAILED:
+    "千问实时连接失败，请检查业务空间地址、网络和模型开通状态。",
+  QWEN_PROVIDER_ERROR:
+    "千问未接受语音请求，请检查模型、音色、密钥所属业务空间及账号额度。",
+  QWEN_PROTOCOL_ERROR: "千问实时响应格式异常，请重新连接。",
+  QWEN_RESPONSE_INCOMPLETE: "千问回复未完整生成，讨论已暂停，录音已保留。",
   LIVE_TIMEOUT: "搭档响应超时，讨论已暂停，请恢复。",
   LIVE_RECONNECT_REQUIRED:
     "实时连接需要更新，讨论已暂停；恢复后将载入已保存的对话。",

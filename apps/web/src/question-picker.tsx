@@ -52,16 +52,19 @@ export function Pagination({
   pages,
   total,
   onChange,
+  showTotal = true,
 }: {
   page: number;
   pages: number;
   total: number;
   onChange: (page: number) => void;
+  showTotal?: boolean;
 }) {
   return (
     <nav className="question-pagination" aria-label="题目分页">
       <span>
-        共 {total} 项 · {page} / {pages} 页
+        {showTotal && `共 ${total} 项 · `}
+        {page} / {pages} 页
       </span>
       <button
         type="button"

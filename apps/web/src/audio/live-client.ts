@@ -100,10 +100,11 @@ export class LiveClient {
   }
   private frame(pcm: Int16Array, rms: number) {
     if (this.closed) return;
-    const change = this.gate.feed(rms, 100);
+    const change = this.gate.feed(rms, 100, this.audio.playing);
     if (!this.active) {
       this.frames.push(pcm);
-      if (this.frames.length > 4) this.frames.shift();
+      // Keep the whole 600 ms interruption confirmation plus a short pre-roll.
+      if (this.frames.length > 8) this.frames.shift();
     }
     if (change === "start") {
       clearTimeout(this.invite);

@@ -175,7 +175,10 @@ export function allowed(s: Session): string[] {
         ...a,
         "ANSWER_STARTED",
         "QUESTION_SKIPPED",
-        ...(s.part === 3 && s.providerConfig?.voice?.live && !s.syntheticMode
+        ...(s.part === 3 &&
+        (s.providerConfig?.voice?.live ||
+          s.providerConfig?.realtime?.provider === "qwen") &&
+        !s.syntheticMode
           ? ["LIVE_STARTED"]
           : []),
         ...(s.part === 3 ? ["DISCUSSION_END_REQUESTED"] : []),

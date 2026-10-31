@@ -1,9 +1,11 @@
 import { readFileSync, mkdirSync, copyFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-const source =
-  process.env.PET_SOURCE_DIR ??
-  "C:/Users/bnqzz/.codex/plugins/cache/created-by-me-remote/gpt-c7b0ded775dd7b3ac27954f319c91e31/0.17.1/skills/instructions";
+const source = process.env.PET_SOURCE_DIR;
+if (!source)
+  throw Error(
+    "请设置 PET_SOURCE_DIR，指向获准材料中包含 references/ 和 assets/ 的目录。",
+  );
 const dest = "content/private";
 mkdirSync(join(dest, "images"), { recursive: true });
 mkdirSync(join(dest, "sources"), { recursive: true });

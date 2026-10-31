@@ -1,4 +1,18 @@
 export type ProviderId = "openai" | "deepseek" | "gemini";
+export type CredentialProvider = ProviderId | "qwen";
+export interface RealtimeSettings {
+  provider: "gemini" | "qwen";
+  endpoint: string;
+  model: string;
+  voice: string;
+}
+export const DEFAULT_REALTIME: RealtimeSettings = {
+  provider: "gemini",
+  endpoint:
+    "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+  model: "qwen3.8-omni-flash-realtime",
+  voice: "Tina",
+};
 export type KeySource = "env" | "dpapi" | "memory" | "none";
 export type TranscriptionProvider = "openai" | "gemini";
 export interface VoiceSettings {
@@ -42,8 +56,8 @@ export interface ProviderSettings {
   enabled: boolean;
   adultOrSyntheticOnly: boolean;
   models: Record<ProviderId, string>;
-  hasKey: Record<ProviderId, boolean>;
-  keySource: Record<ProviderId, KeySource>;
+  hasKey: Record<CredentialProvider, boolean>;
+  keySource: Record<CredentialProvider, KeySource>;
   storage: "dpapi" | "memory";
   transcription: {
     enabled: boolean;
@@ -52,6 +66,7 @@ export interface ProviderSettings {
     provider: TranscriptionProvider;
   };
   voice: VoiceSettings;
+  realtime: RealtimeSettings;
   configVersion: number;
   geminiPracticeAllowed: boolean;
 }
@@ -60,14 +75,15 @@ export interface ProviderSettingsUpdate {
   enabled?: boolean;
   adultOrSyntheticOnly?: boolean;
   models?: Partial<Record<ProviderId, string>>;
-  keys?: Partial<Record<ProviderId, string>>;
-  clearKeys?: ProviderId[];
+  keys?: Partial<Record<CredentialProvider, string>>;
+  clearKeys?: CredentialProvider[];
   transcription?: {
     enabled?: boolean;
     model?: string;
     provider?: TranscriptionProvider;
   };
   voice?: Partial<VoiceSettings>;
+  realtime?: Partial<RealtimeSettings>;
 }
 export interface ProviderSessionSetup {
   providerMode?: "demo" | "api";
@@ -80,6 +96,7 @@ export interface LockedProvider {
   transcriptionModel: string;
   transcriptionProvider?: TranscriptionProvider;
   voice?: VoiceSettings;
+  realtime?: RealtimeSettings;
   configVersion: number;
   dataScope: "adult" | "synthetic";
 }

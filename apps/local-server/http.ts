@@ -98,6 +98,9 @@ export function createApp(service: Service) {
   app.post("/api/provider-settings/test", async (req, res) =>
     res.json(await service.providers.test(req.body.provider)),
   );
+  app.post("/api/provider-settings/test-realtime", async (_req, res) =>
+    res.json(await service.providers.testRealtime()),
+  );
   app.post("/api/sessions", (req, res) => {
     const b = req.body;
     res.json(

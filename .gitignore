@@ -12,6 +12,7 @@ tmp/
 # Local database, runtime data & private assets
 .local/
 content/private/
+/content/source-register.json
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
@@ -28,6 +29,8 @@ content/private/
 *.pem
 *.key
 *.cert
+*.p12
+*.pfx
 
 # Test & Coverage reports
 coverage/
@@ -76,3 +79,6 @@ $RECYCLE.BIN/
 *.njsproj
 *.sln
 *.sw?
+*.bak
+*.orig
+*.rej

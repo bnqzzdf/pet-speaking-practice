@@ -6,6 +6,7 @@ import type {
   RecordAsset,
 } from "../../../packages/api-contracts/records";
 import { Icon, parts } from "./ui";
+import { SiteHeader } from "./site-header";
 import { errorMessage } from "./errors";
 import "./records.css";
 
@@ -180,19 +181,11 @@ export function RecordsPage({ id }: { id?: string }) {
     detail?.assets.filter((a) => a.kind !== "image").length ?? 0;
   return (
     <main className="app-shell records-shell">
-      <header className="site-header">
-        <a className="brand records-brand" href="#">
-          <span className="brand-mark">
-            <Icon name="mic" />
-          </span>
-          <span>
-            PET <span className="brand-name">口语练习室</span>
-          </span>
-        </a>
-        <a className="quiet-button" href="#">
+      <SiteHeader>
+        <a className="quiet-button" href="#/">
           返回练习
         </a>
-      </header>
+      </SiteHeader>
       {error && (
         <div className="error" role="alert">
           {error}
@@ -348,11 +341,13 @@ export function RecordsPage({ id }: { id?: string }) {
                                 : ""}
                         </span>
                       </div>
-                      {entry.role === "candidate" && entry.questionText && (
-                        <blockquote className="record-question">
-                          {entry.questionText}
-                        </blockquote>
-                      )}
+                      {entry.role === "candidate" &&
+                        entry.part !== 3 &&
+                        entry.questionText && (
+                          <blockquote className="record-question">
+                            {entry.questionText}
+                          </blockquote>
+                        )}
                       <p className="record-text">
                         {entry.text || "暂无转写，可回听原录音。"}
                       </p>

@@ -523,7 +523,10 @@ test(
     try {
       const secret = `synthetic-${crypto.randomUUID()}`;
       const p = new ProviderSettingsStore(dir, {}, true);
-      p.update({ keys: { openai: secret } });
+      p.update({
+        keys: { openai: secret, qwen: secret },
+        realtime: { provider: "qwen" },
+      });
       assert.equal(p.view().keySource.openai, "dpapi");
       assert.ok(
         !readFileSync(join(dir, "provider-keys.dpapi"), "utf8").includes(
@@ -537,7 +540,13 @@ test(
       );
       const restored = new ProviderSettingsStore(dir, {}, true);
       assert.equal(restored.view().hasKey.openai, true);
-      restored.update({ clearKeys: ["openai"] });
+      assert.equal(restored.view().hasKey.qwen, true);
+      assert.equal(restored.view().realtime.provider, "qwen");
+      restored.update({ clearKeys: ["openai", "qwen"] });
+      assert.equal(
+        new ProviderSettingsStore(dir, {}, true).view().hasKey.qwen,
+        false,
+      );
       assert.equal(
         new ProviderSettingsStore(dir, {}, true).view().hasKey.openai,
         false,

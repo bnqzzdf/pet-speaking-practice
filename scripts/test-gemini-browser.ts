@@ -10,6 +10,11 @@ import { ProviderSettingsStore } from "../apps/local-server/provider-settings.ts
 import { createApp } from "../apps/local-server/http.ts";
 import { attachLive } from "../apps/local-server/live.ts";
 import { pcmWav } from "../packages/ai-adapters/gemini-audio.ts";
+import { testQwenRealtime } from "../packages/ai-adapters/qwen-realtime.ts";
+
+const qwenMode = process.argv.includes("--qwen");
+const isolated = process.argv.includes("--isolated");
+const webPort = isolated ? 5175 : 5173;
 
 mkdirSync("output/gemini-browser", { recursive: true });
 const pcm = Buffer.alloc(16000 * 2 * 6);
@@ -119,8 +124,61 @@ await once(provider, "listening");
 const providerPort = (provider.address() as { port: number }).port;
 provider.on("connection", (ws) => {
   let loadingHistory = false;
+  let qwenHasInput = false;
   ws.on("message", (raw) => {
     const m = JSON.parse(raw.toString());
+    if (qwenMode) {
+      const send = (p: object) => ws.send(JSON.stringify(p));
+      if (m.type === "conversation.item.create" && m.item?.content?.[0]?.text)
+        qwenHasInput = true;
+      if (m.type === "session.update") send({ type: "session.updated" });
+      if (m.type === "input_audio_buffer.commit") {
+        qwenHasInput = true;
+        const item_id = crypto.randomUUID();
+        send({ type: "input_audio_buffer.committed", item_id });
+        send({
+          type: "conversation.item.input_audio_transcription.completed",
+          item_id,
+          transcript: "I prefer the park.",
+        });
+      }
+      if (m.type === "response.create") {
+        if (!qwenHasInput) {
+          send({
+            type: "error",
+            error: {
+              message:
+                "Cannot create response without input, history, or instructions",
+            },
+          });
+          return;
+        }
+        const response_id = crypto.randomUUID();
+        send({ type: "response.created", response: { id: response_id } });
+        send({
+          type: "response.audio_transcript.delta",
+          response_id,
+          delta: "The park sounds good. We can play games there.",
+        });
+        const chunk = Buffer.alloc(4800);
+        for (let i = 0; i < 2400; i++)
+          chunk.writeInt16LE(
+            Math.round(Math.sin((i * 2 * Math.PI * 330) / 24000) * 7000),
+            i * 2,
+          );
+        for (let i = 0; i < 60; i++)
+          send({
+            type: "response.audio.delta",
+            response_id,
+            delta: chunk.toString("base64"),
+          });
+        send({
+          type: "response.done",
+          response: { id: response_id, status: "completed" },
+        });
+      }
+      return;
+    }
     if (m.setup) {
       loadingHistory = !!m.setup.historyConfig?.initialHistoryInClientContent;
       ws.send(JSON.stringify({ setupComplete: {} }));
@@ -169,8 +227,26 @@ provider.on("connection", (ws) => {
     }
   });
 });
-const server = createApp(service).listen(8787, "127.0.0.1");
+if (qwenMode)
+  settings.testRealtime = () =>
+    testQwenRealtime(
+      "browser-qwen-key",
+      settings.view().realtime,
+      () => new WebSocket(`ws://127.0.0.1:${providerPort}`),
+    );
+const server = createApp(service).listen(isolated ? 0 : 8787, "127.0.0.1");
 await once(server, "listening");
+const apiPort = (server.address() as { port: number }).port;
+const proxy = {
+  "/api": {
+    target: `http://127.0.0.1:${apiPort}`,
+    ws: true,
+    // Dedicated test server: retain production's local-origin checks without occupying user ports.
+    ...(isolated
+      ? { headers: { host: "127.0.0.1:8787", origin: "http://127.0.0.1:5173" } }
+      : {}),
+  },
+};
 const gateway = attachLive(
   server,
   service,
@@ -182,9 +258,9 @@ const vite = await (async () => {
       configFile: "apps/web/vite.config.ts",
       preview: {
         host: "127.0.0.1",
-        port: 5173,
+        port: webPort,
         strictPort: true,
-        proxy: { "/api": { target: "http://127.0.0.1:8787", ws: true } },
+        proxy,
       },
     });
     return {
@@ -196,7 +272,7 @@ const vite = await (async () => {
   }
   const development = await viteServer({
     configFile: "apps/web/vite.config.ts",
-    server: { host: "127.0.0.1" },
+    server: { host: "127.0.0.1", port: webPort, strictPort: true, proxy },
   });
   await development.listen();
   return development;
@@ -238,172 +314,261 @@ page.on("response", async (response) => {
     errors.push(`${response.status()} ${response.url()}`);
 });
 try {
-  await page.goto("http://127.0.0.1:5173");
-  const layeredAvatar = process.argv.includes("--layered-avatar");
-  if (layeredAvatar) {
-    await page.getByRole("button", { name: "虚拟形象", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "虚拟形象" });
-    await dialog.getByText("可动嘴形象包", { exact: true }).click();
-    const download = page.waitForEvent("download");
-    await dialog.getByRole("button", { name: "下载模板", exact: true }).click();
-    const template = "output/gemini-browser/avatar-template.zip";
-    await (await download).saveAs(template);
-    for (const role of ["考官", "搭档"]) {
-      await dialog.getByRole("button", { name: role, exact: true }).click();
-      await dialog
-        .getByLabel("导入可动嘴形象包", { exact: true })
-        .setInputFiles(template);
-      await expect(
-        dialog.getByRole("button", { name: "保存形象" }),
-      ).toBeEnabled();
-      await expect(
-        dialog.getByRole("img", { name: "薄荷机器人" }),
-      ).toBeVisible();
-    }
-    await dialog.getByRole("button", { name: "保存形象" }).click();
-    await page.evaluate(() => {
-      new MutationObserver((changes) => {
-        for (const change of changes) {
-          const target = change.target as Element;
-          if (
-            target.matches('.layered-mouth [data-pose="closed"]') &&
-            Number(target.getAttribute("opacity")) < 0.99 &&
-            target.closest(".exam-avatar.speaking")
-          )
-            document.documentElement.dataset.layeredSpeechSeen = "true";
-        }
-      }).observe(document.body, {
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["opacity"],
-      });
+  await page.goto(`http://127.0.0.1:${webPort}`);
+  if (qwenMode) {
+    await page.getByRole("button", { name: "API 设置", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "API 设置" });
+    await dialog
+      .getByLabel("实时语音服务", { exact: true })
+      .selectOption("qwen");
+    await expect(dialog.getByLabel("百炼接入地址")).toHaveValue(
+      "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    );
+    await expect(dialog.locator("#qwen-model")).toHaveValue(
+      "qwen3.8-omni-flash-realtime",
+    );
+    await dialog
+      .getByLabel("千问 API Key", { exact: true })
+      .fill("browser-qwen-key");
+    await expect(
+      dialog.getByRole("button", { name: "测试千问语音" }),
+    ).toBeDisabled();
+    await dialog.getByLabel("启用 API 练习", { exact: true }).uncheck();
+    await dialog
+      .getByLabel("当前仅用成人录音或虚构文字测试", { exact: true })
+      .uncheck();
+    await dialog.getByRole("button", { name: "保存设置" }).click();
+    await expect(
+      dialog.getByRole("button", { name: "测试千问语音" }),
+    ).toBeEnabled();
+    await expect(
+      dialog.getByLabel("千问 API Key", { exact: true }),
+    ).toHaveValue("");
+    await dialog.getByRole("button", { name: "测试千问语音" }).click();
+    await expect(dialog.getByLabel("千问测试回复")).toHaveAttribute(
+      "src",
+      /^data:audio\/wav;base64,/,
+    );
+    await page.screenshot({
+      path: "output/gemini-browser/qwen-settings-desktop.png",
     });
-  }
-  await page.getByRole("checkbox", { name: /本次为成人测试/ }).check();
-  await page.getByRole("button", { name: "开始模拟" }).click();
-  await page.getByRole("button", { name: "准备并开始", exact: true }).click();
-  await expect
-    .poll(() => current()?.phase, { timeout: 15000 })
-    .toBe("RECORDING");
-  await expect(page.locator(".exam-avatar")).toBeVisible();
-  if (layeredAvatar) {
-    await expect(page.locator("html")).toHaveAttribute(
-      "data-layered-speech-seen",
-      "true",
-    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await dialog.getByLabel("千问测试回复").scrollIntoViewIfNeeded();
+    await expect(dialog.getByLabel("千问测试回复")).toBeInViewport();
     await expect(
-      page.locator('.exam-avatar .layered-mouth [data-pose="closed"]'),
-    ).toHaveAttribute("opacity", "1");
+      dialog.getByRole("button", { name: "保存设置" }),
+    ).toBeInViewport();
+    await page.screenshot({
+      path: "output/gemini-browser/qwen-settings-mobile.png",
+      fullPage: true,
+    });
+    if (
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      )
+    )
+      throw Error("Qwen settings overflow");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    for (const tab of ["考官语音", "录音转写", "文字与反馈"]) {
+      await dialog.getByRole("tab", { name: tab, exact: true }).click();
+      await expect(
+        dialog.getByRole("tab", { name: tab, exact: true }),
+      ).toHaveAttribute("aria-selected", "true");
+      await expect(
+        dialog.getByRole("button", { name: "保存设置" }),
+      ).toBeInViewport();
+      if (tab === "考官语音")
+        await expect(
+          dialog.getByLabel("搭档音色", { exact: true }),
+        ).toHaveCount(0);
+    }
+    await page.screenshot({
+      path: "output/gemini-browser/text-settings-desktop.png",
+    });
+    await dialog.getByRole("tab", { name: "实时搭档", exact: true }).click();
+    await dialog.getByLabel("启用 API 练习", { exact: true }).check();
+    await dialog
+      .getByLabel("当前仅用成人录音或虚构文字测试", { exact: true })
+      .check();
+    await dialog.getByRole("button", { name: "保存设置" }).click();
+    await expect(
+      dialog.getByRole("button", { name: "测试千问语音" }),
+    ).toBeEnabled();
+    await dialog.getByRole("button", { name: "关闭 API 设置" }).click();
     console.log(
-      "PASS: imported avatar follows real output audio and closes when listening",
+      "PASS: Qwen settings save, secret clearing, default endpoint/model and audio smoke test",
     );
   }
-  await expect(page.locator(".prompt-text")).toHaveCount(0);
-  await expect(page.locator(".conversation-log")).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "播放题目", exact: true }),
-  ).toHaveCount(0);
-  await page.screenshot({ path: "output/gemini-browser/part1.png" });
-  console.log(
-    "PASS: automatic examiner playback and microphone start, hidden text/logs",
-  );
-  await expect
-    .poll(() => [current()?.part, current()?.phase], { timeout: 25000 })
-    .toEqual([2, "RECORDING"]);
-  await expect(page.getByAltText("当前练习原图")).toBeVisible();
-  await page.screenshot({ path: "output/gemini-browser/part2.png" });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({
-    path: "output/gemini-browser/part2-mobile.png",
-    fullPage: true,
-  });
-  if (
-    await page.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth,
-    )
-  )
-    throw Error("Mobile horizontal overflow");
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.waitForTimeout(6500);
-  if (current().part !== 2 || current().phase !== "RECORDING")
-    throw Error("Part 2 must not end on a short pause");
-  await page.getByRole("button", { name: "我说完了", exact: true }).click();
-  console.log(
-    "PASS: Part 1 silence auto-submits; Part 2 preserves thinking pauses and picture-only view",
-  );
-  await expect
-    .poll(() => current()?.phase, { timeout: 15000 })
-    .toBe("LIVE_DISCUSSION");
-  await expect
-    .poll(
-      () =>
-        service.conversations
-          .list(current().id)
-          .some((m) => m.role === "partner"),
-      { timeout: 20000 },
-    )
-    .toBe(true);
-  await page.screenshot({ path: "output/gemini-browser/part3.png" });
-  await expect
-    .poll(
-      () =>
-        service.conversations
-          .list(current().id)
-          .some((m) => m.role === "partner" && m.status === "interrupted"),
-      { timeout: 20000 },
-    )
-    .toBe(true);
-  await page.getByRole("button", { name: "暂停", exact: true }).click();
-  await expect.poll(() => current()?.phase).toBe("PAUSED");
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  await page.getByRole("button", { name: "继续练习", exact: true }).click();
-  await expect.poll(() => current()?.phase).toBe("LIVE_DISCUSSION");
-  await expect(page.locator(".exam-avatar.listening")).toBeVisible();
-  if (layeredAvatar)
+  if (!process.argv.includes("--settings-only")) {
+    const layeredAvatar = process.argv.includes("--layered-avatar");
+    if (layeredAvatar) {
+      await page.getByRole("button", { name: "虚拟形象", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "虚拟形象" });
+      await dialog.getByText("可动嘴形象包", { exact: true }).click();
+      const download = page.waitForEvent("download");
+      await dialog
+        .getByRole("button", { name: "下载模板", exact: true })
+        .click();
+      const template = "output/gemini-browser/avatar-template.zip";
+      await (await download).saveAs(template);
+      for (const role of ["考官", "搭档"]) {
+        await dialog.getByRole("button", { name: role, exact: true }).click();
+        await dialog
+          .getByLabel("导入可动嘴形象包", { exact: true })
+          .setInputFiles(template);
+        await expect(
+          dialog.getByRole("button", { name: "保存形象" }),
+        ).toBeEnabled();
+        await expect(
+          dialog.getByRole("img", { name: "薄荷机器人" }),
+        ).toBeVisible();
+      }
+      await dialog.getByRole("button", { name: "保存形象" }).click();
+      await page.evaluate(() => {
+        new MutationObserver((changes) => {
+          for (const change of changes) {
+            const target = change.target as Element;
+            if (
+              target.matches('.layered-mouth [data-pose="closed"]') &&
+              Number(target.getAttribute("opacity")) < 0.99 &&
+              target.closest(".exam-avatar.speaking")
+            )
+              document.documentElement.dataset.layeredSpeechSeen = "true";
+          }
+        }).observe(document.body, {
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["opacity"],
+        });
+      });
+    }
+    await page.getByRole("checkbox", { name: /本次为成人测试/ }).check();
+    await page.getByRole("button", { name: "开始模拟" }).click();
+    await page.getByRole("button", { name: "准备并开始", exact: true }).click();
+    await expect
+      .poll(() => current()?.phase, { timeout: 15000 })
+      .toBe("RECORDING");
+    await expect(page.locator(".exam-avatar")).toBeVisible();
+    if (layeredAvatar) {
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-layered-speech-seen",
+        "true",
+      );
+      await expect(
+        page.locator('.exam-avatar .layered-mouth [data-pose="closed"]'),
+      ).toHaveAttribute("opacity", "1");
+      console.log(
+        "PASS: imported avatar follows real output audio and closes when listening",
+      );
+    }
+    await expect(page.locator(".prompt-text")).toHaveCount(0);
+    await expect(page.locator(".conversation-log")).toHaveCount(0);
     await expect(
-      page.locator('.exam-avatar .layered-mouth [data-pose="closed"]'),
-    ).toHaveAttribute("opacity", "1");
-  await page.getByRole("button", { name: "结束讨论", exact: true }).click();
-  await page.getByRole("button", { name: "进入 Part 4" }).click();
-  console.log(
-    "PASS: Live auto-reply, barge-in, pause/resume and discussion-end serialization",
-  );
-  await expect
-    .poll(() => current()?.phase, { timeout: 25000 })
-    .toBe("FINISHED");
-  await expect(page.locator(".conversation-log")).toBeVisible();
-  await expect
-    .poll(() =>
-      service.conversations
-        .list(current().id)
-        .some((m) => m.transcription === "pending"),
+      page.getByRole("button", { name: "播放题目", exact: true }),
+    ).toHaveCount(0);
+    await page.screenshot({ path: "output/gemini-browser/part1.png" });
+    console.log(
+      "PASS: automatic examiner playback and microphone start, hidden text/logs",
+    );
+    await expect
+      .poll(() => [current()?.part, current()?.phase], { timeout: 25000 })
+      .toEqual([2, "RECORDING"]);
+    await expect(page.getByAltText("当前练习原图")).toBeVisible();
+    await page.screenshot({ path: "output/gemini-browser/part2.png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({
+      path: "output/gemini-browser/part2-mobile.png",
+      fullPage: true,
+    });
+    if (
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      )
     )
-    .toBe(false);
-  await page.getByRole("button", { name: "生成反馈", exact: true }).click();
-  await expect(
-    page.getByText("You express a preference.", { exact: true }),
-  ).toBeVisible();
-  await page.screenshot({
-    path: "output/gemini-browser/result.png",
-    fullPage: true,
-  });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({
-    path: "output/gemini-browser/result-mobile.png",
-    fullPage: true,
-  });
+      throw Error("Mobile horizontal overflow");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.waitForTimeout(6500);
+    if (current().part !== 2 || current().phase !== "RECORDING")
+      throw Error("Part 2 must not end on a short pause");
+    await page.getByRole("button", { name: "我说完了", exact: true }).click();
+    console.log(
+      "PASS: Part 1 silence auto-submits; Part 2 preserves thinking pauses and picture-only view",
+    );
+    await expect
+      .poll(() => current()?.phase, { timeout: 15000 })
+      .toBe("LIVE_DISCUSSION");
+    await expect
+      .poll(
+        () =>
+          service.conversations
+            .list(current().id)
+            .some((m) => m.role === "partner"),
+        { timeout: 20000 },
+      )
+      .toBe(true);
+    await page.screenshot({ path: "output/gemini-browser/part3.png" });
+    await expect
+      .poll(
+        () =>
+          service.conversations
+            .list(current().id)
+            .some((m) => m.role === "partner" && m.status === "interrupted"),
+        { timeout: 20000 },
+      )
+      .toBe(true);
+    await page.getByRole("button", { name: "暂停", exact: true }).click();
+    await expect.poll(() => current()?.phase).toBe("PAUSED");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await page.getByRole("button", { name: "继续练习", exact: true }).click();
+    await expect.poll(() => current()?.phase).toBe("LIVE_DISCUSSION");
+    await expect(page.locator(".exam-avatar.listening")).toBeVisible();
+    if (layeredAvatar)
+      await expect(
+        page.locator('.exam-avatar .layered-mouth [data-pose="closed"]'),
+      ).toHaveAttribute("opacity", "1");
+    await page.getByRole("button", { name: "结束讨论", exact: true }).click();
+    await page.getByRole("button", { name: "进入 Part 4" }).click();
+    console.log(
+      "PASS: Live auto-reply, barge-in, pause/resume and discussion-end serialization",
+    );
+    await expect
+      .poll(() => current()?.phase, { timeout: 25000 })
+      .toBe("FINISHED");
+    await expect(page.locator(".conversation-log")).toBeVisible();
+    await expect
+      .poll(() =>
+        service.conversations
+          .list(current().id)
+          .some((m) => m.transcription === "pending"),
+      )
+      .toBe(false);
+    await page.getByRole("button", { name: "生成反馈", exact: true }).click();
+    await expect(
+      page.getByText("You express a preference.", { exact: true }),
+    ).toBeVisible();
+    await page.screenshot({
+      path: "output/gemini-browser/result.png",
+      fullPage: true,
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({
+      path: "output/gemini-browser/result-mobile.png",
+      fullPage: true,
+    });
+    assertNoErrors();
+    console.log(
+      "PASS: Part 4 automatic finish, full logs, Gemini feedback, mobile layout",
+    );
+    console.log(
+      JSON.stringify({
+        providerCalls: calls.length,
+        turns: current().turns.length,
+        messages: service.conversations.list(current().id).length,
+        realAccountCalls: 0,
+      }),
+    );
+  }
   assertNoErrors();
-  console.log(
-    "PASS: Part 4 automatic finish, full logs, Gemini feedback, mobile layout",
-  );
-  console.log(
-    JSON.stringify({
-      providerCalls: calls.length,
-      turns: current().turns.length,
-      messages: service.conversations.list(current().id).length,
-      realAccountCalls: 0,
-    }),
-  );
 } catch (e) {
   await page.screenshot({
     path: "output/gemini-browser/failure.png",

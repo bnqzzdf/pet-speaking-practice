@@ -190,15 +190,24 @@ export class PracticeRecords {
           createdAt: null,
           transcription: null,
         };
-        entries.push({
-          ...base,
-          id: `context:${turn.id}`,
-          role: "examiner",
-          text: prompt,
-          source: "reconstructed-script",
-          status: "context",
-          assetIds: [],
-        });
+        if (
+          turn.part !== 3 ||
+          !entries.some(
+            (e) =>
+              e.part === 3 &&
+              e.role === "examiner" &&
+              e.questionId === turn.questionId,
+          )
+        )
+          entries.push({
+            ...base,
+            id: `context:${turn.id}`,
+            role: "examiner",
+            text: prompt,
+            source: "reconstructed-script",
+            status: "context",
+            assetIds: [],
+          });
         const entry: RecordEntry = {
           ...base,
           id: turn.id,
@@ -332,7 +341,7 @@ export class PracticeRecords {
           const files = e.assetIds
             .map((id) => record.assets.find((a) => a.id === id)?.filename)
             .filter(Boolean);
-          return `## ${String(i + 1).padStart(2, "0")} · Part ${e.part} · ${names[e.role]}${e.followup ? "（追问）" : ""}\n\n${e.role === "candidate" && e.questionText ? `题目：${e.questionText}\n\n` : ""}${e.text || "（没有转写，请听录音）"}\n\n状态：${e.status}；来源：${e.source}${e.excluded ? "；已排除评分" : ""}${e.synthetic ? "；文字演示" : ""}${e.transcription ? `；转写：${e.transcription}` : ""}\n\n${files.map((f) => `- [${f}](${f})`).join("\n")}\n`;
+          return `## ${String(i + 1).padStart(2, "0")} · Part ${e.part} · ${names[e.role]}${e.followup ? "（追问）" : ""}\n\n${e.role === "candidate" && e.part !== 3 && e.questionText ? `题目：${e.questionText}\n\n` : ""}${e.text || "（没有转写，请听录音）"}\n\n状态：${e.status}；来源：${e.source}${e.excluded ? "；已排除评分" : ""}${e.synthetic ? "；文字演示" : ""}${e.transcription ? `；转写：${e.transcription}` : ""}\n\n${files.map((f) => `- [${f}](${f})`).join("\n")}\n`;
         })
         .join("\n") +
       `\n未完成录音：${record.incompleteRecordingCount} 段（不导出不完整音频）。\n`

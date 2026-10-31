@@ -21,14 +21,15 @@ async function download(path: string, name: string, body?: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export function LibraryTransferPanel({
+  open,
   ids,
   onImported,
 }: {
+  open: boolean;
   ids: string[];
   onImported: () => Promise<void>;
 }) {
-  const [open, setOpen] = useState(false),
-    [busy, setBusy] = useState(false),
+  const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
   const [preview, setPreview] = useState<ImportPreview | null>(null),
@@ -47,13 +48,15 @@ export function LibraryTransferPanel({
     }
   }
   return (
-    <section className="library-transfer">
-      <div className="library-actions">
-        <button className="outline-button" onClick={() => setOpen((v) => !v)}>
-          导入 / 导出
-        </button>
-        {open && (
-          <>
+    <section
+      id="library-transfer"
+      className="library-transfer"
+      hidden={!open}
+      aria-label="导入 / 导出"
+    >
+      {open && (
+        <div className="library-transfer-body">
+          <div className="library-actions">
             <button
               className="quiet-button"
               disabled={busy}
@@ -91,11 +94,7 @@ export function LibraryTransferPanel({
             >
               导出 Excel 题包
             </button>
-          </>
-        )}
-      </div>
-      {open && (
-        <div className="library-transfer-body">
+          </div>
           <p>
             导出 {ids.length} 道题。导入支持 ZIP 题包，或不含图片的
             XLSX；图片与表格一起放入 ZIP。

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
 import { Icon, VersionNote, parts } from "./ui";
+import { SiteHeader } from "./site-header";
 import { ProviderSettingsDialog, providerNames } from "./provider-settings";
 import { FeedbackPanel } from "./feedback-panel";
 import { errorMessage } from "./errors";
@@ -871,7 +872,8 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
     !demo &&
     !assisted &&
     s?.provider?.mode === "api" &&
-    s.provider.voice?.enabled;
+    (s.provider.voice?.enabled ||
+      (s.part === 3 && s.provider.realtime?.provider === "qwen"));
   useEffect(() => {
     if (s?.phase !== "LIVE_DISCUSSION") {
       live.current?.close();
@@ -916,7 +918,7 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
         if (
           s.part === 3 &&
           s.provider?.mode === "api" &&
-          s.provider.voice?.live
+          (s.provider.voice?.live || s.provider.realtime?.provider === "qwen")
         )
           await event("LIVE_STARTED");
         else await startRecording();
@@ -1153,80 +1155,62 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
       : "examiner";
   return (
     <main className={s ? "app-shell in-session" : "app-shell"}>
-      <header className="site-header">
-        <div className="brand">
-          <span className="brand-mark">
-            <Icon name="mic" />
-          </span>
-          <span>
-            PET <span className="brand-name">口语练习室</span>
-          </span>
-        </div>
-        <div className="header-tools">
-          <button
-            className="quiet-button"
-            disabled={busy}
-            onClick={() =>
-              void guard(async () => {
-                if (
-                  state.current &&
-                  !["FINISHED", "PAUSED"].includes(state.current.phase)
-                )
-                  await pause();
-                stopPlayback();
-                setAudio(null);
-                location.hash = "/library";
-              })
-            }
-          >
-            题库
-          </button>
-          <button
-            className="quiet-button"
-            disabled={busy}
-            onClick={() =>
-              void guard(async () => {
-                if (
-                  state.current &&
-                  !["FINISHED", "PAUSED"].includes(state.current.phase)
-                )
-                  await pause();
-                stopPlayback();
-                setAudio(null);
-                location.hash = "/records";
-              })
-            }
-          >
-            练习记录
-          </button>
-          <span className="build-status">
-            <span />
-            {s?.provider?.mode === "api"
-              ? providerNames[s.provider.id]
-              : "本机练习"}
-          </span>
-          <button
-            className="quiet-button"
-            disabled={
-              busy || (!!s && !["FINISHED", "PAUSED"].includes(s.phase))
-            }
-            onClick={() => setAvatarSettingsOpen(true)}
-          >
-            虚拟形象
-          </button>
-          <button
-            className="quiet-button"
-            disabled={
-              !providerSettings ||
-              busy ||
-              (!!s && !["FINISHED", "PAUSED"].includes(s.phase))
-            }
-            onClick={() => setSettingsOpen(true)}
-          >
-            API 设置
-          </button>
-        </div>
-      </header>
+      <SiteHeader isHome>
+        <button
+          className="quiet-button"
+          disabled={busy}
+          onClick={() =>
+            void guard(async () => {
+              if (
+                state.current &&
+                !["FINISHED", "PAUSED"].includes(state.current.phase)
+              )
+                await pause();
+              stopPlayback();
+              setAudio(null);
+              location.hash = "/library";
+            })
+          }
+        >
+          题库
+        </button>
+        <button
+          className="quiet-button"
+          disabled={busy}
+          onClick={() =>
+            void guard(async () => {
+              if (
+                state.current &&
+                !["FINISHED", "PAUSED"].includes(state.current.phase)
+              )
+                await pause();
+              stopPlayback();
+              setAudio(null);
+              location.hash = "/records";
+            })
+          }
+        >
+          练习记录
+        </button>
+        <button
+          className="quiet-button"
+          disabled={busy || (!!s && !["FINISHED", "PAUSED"].includes(s.phase))}
+          onClick={() => setAvatarSettingsOpen(true)}
+        >
+          虚拟形象
+        </button>
+        <button
+          className="quiet-button"
+          disabled={
+            !providerSettings ||
+            busy ||
+            (!!s && !["FINISHED", "PAUSED"].includes(s.phase))
+          }
+          onClick={() => setSettingsOpen(true)}
+        >
+          API 设置
+        </button>
+      </SiteHeader>
       {error && (
         <div role="alert" className="error">
           <span>{error}</span>
@@ -1399,6 +1383,11 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
                 </label>
               ))}
             </fieldset>
+            {providerMode === "demo" && (
+              <p className="practice-mode-status" role="status">
+                本机练习
+              </p>
+            )}
             {providerMode === "api" && (
               <div className="api-practice-status">
                 {!providerSettings?.enabled ||
@@ -1415,15 +1404,18 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
                   (!providerSettings.transcription.enabled ||
                     !providerSettings.transcription.hasKey) ? (
                   <p>请在 API 设置中配置所选录音转写服务。</p>
+                ) : providerSettings.realtime.provider === "qwen" &&
+                  providerSettings.voice.live &&
+                  !providerSettings.hasKey.qwen ? (
+                  <p>请在 API 设置的“Part 3 实时搭档”中填写百炼密钥。</p>
                 ) : (
                   <>
-                    <p>
-                      {providerNames[providerSettings.selectedProvider]} ·{" "}
-                      {
-                        providerSettings.models[
-                          providerSettings.selectedProvider
-                        ]
-                      }
+                    <p className="practice-mode-status" role="status">
+                      {providerSettings.realtime.provider === "qwen" &&
+                      providerSettings.voice.live &&
+                      ["0", "3"].includes(part)
+                        ? `实时搭档：千问 · ${providerSettings.realtime.model}`
+                        : `${providerNames[providerSettings.selectedProvider]} · ${providerSettings.models[providerSettings.selectedProvider]}`}
                     </p>
                     {demo ? (
                       <p>输入虚构内容；文字将发送给所选服务。</p>
@@ -1509,6 +1501,9 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
                       !providerSettings.hasKey[
                         providerSettings.selectedProvider
                       ] ||
+                      (providerSettings.realtime.provider === "qwen" &&
+                        providerSettings.voice.live &&
+                        !providerSettings.hasKey.qwen) ||
                       (!demo &&
                         (!adultDataConfirmed ||
                           !providerSettings.transcription.enabled ||
@@ -1529,27 +1524,38 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
         </div>
       ) : (
         <>
-          <ol
-            className={"progress" + (s.mode === "single" ? " single-part" : "")}
-            aria-label="练习进度"
-          >
-            {parts
-              .filter((p) => s.mode === "full" || p.id === s.selectedPart)
-              .map((p) => (
-                <li
-                  key={p.id}
-                  aria-current={s.part === p.id ? "step" : undefined}
-                  className={
-                    s.part === p.id ? "active" : s.part > p.id ? "passed" : ""
-                  }
-                >
-                  <span className="step-number">
-                    {s.part > p.id ? <Icon name="check" /> : "0" + p.id}
-                  </span>
-                  <span>{p.title}</span>
-                </li>
-              ))}
-          </ol>
+          <div className="practice-progress">
+            <ol
+              className={
+                "progress" + (s.mode === "single" ? " single-part" : "")
+              }
+              aria-label="练习进度"
+            >
+              {parts
+                .filter((p) => s.mode === "full" || p.id === s.selectedPart)
+                .map((p) => (
+                  <li
+                    key={p.id}
+                    aria-current={s.part === p.id ? "step" : undefined}
+                    className={
+                      s.part === p.id ? "active" : s.part > p.id ? "passed" : ""
+                    }
+                  >
+                    <span className="step-number">
+                      {s.part > p.id ? <Icon name="check" /> : "0" + p.id}
+                    </span>
+                    <span>{p.title}</span>
+                  </li>
+                ))}
+            </ol>
+            <span className="practice-mode-status" role="status">
+              {s.provider?.mode === "api"
+                ? s.part === 3 && s.provider.realtime?.provider === "qwen"
+                  ? "千问实时搭档"
+                  : providerNames[s.provider.id]
+                : "本机练习"}
+            </span>
+          </div>
           {finished ? (
             <section className="result-panel">
               <span className="result-mark">

@@ -3,6 +3,7 @@
   color: #203a32;
   background: #f5f6f1;
   font-synthesis: none;
+  scrollbar-gutter: stable;
   --ink: #203a32;
   --muted: #748078;
   --green: #275e4b;
@@ -85,6 +86,15 @@ button {
   font-size: 24px;
   font-weight: 700;
   letter-spacing: -0.04em;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.brand:focus-visible {
+  outline: 3px solid #7fa58e;
+  outline-offset: 4px;
+  border-radius: 13px;
 }
 .brand-mark {
   width: 40px;
@@ -101,18 +111,21 @@ button {
   font-weight: 500;
   letter-spacing: 0.04em;
 }
-.build-status {
+.practice-mode-status {
   display: inline-flex;
   gap: 7px;
   align-items: center;
   color: #6d756c;
   font-size: 12px;
   white-space: nowrap;
+  margin: 12px 0;
 }
-.build-status > span {
+.practice-mode-status::before {
+  content: "";
   height: 6px;
   width: 6px;
   background: #ac9e75;
+  flex-shrink: 0;
   border-radius: 50%;
 }
 .header-tools {
@@ -121,18 +134,31 @@ button {
   gap: 14px;
 }
 .header-tools .quiet-button {
-  font-size: 12px;
+  font-size: 14px;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.header-tools a:focus-visible {
+  outline: 3px solid #7fa58e;
+  outline-offset: 4px;
 }
 .settings-dialog {
-  width: min(550px, calc(100vw - 28px));
+  width: min(680px, calc(100vw - 32px));
   max-height: calc(100dvh - 40px);
-  padding: 26px;
+  height: min(800px, calc(100dvh - 40px));
+  padding: 0;
+  margin: auto;
   border: 1px solid var(--line);
   border-radius: 22px;
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 24px 80px #183a352b;
-  overflow-y: auto;
+  overflow: hidden;
+}
+.settings-dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 .settings-dialog::backdrop {
   background: #173b3350;
@@ -143,7 +169,105 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 18px;
-  margin-bottom: 24px;
+  padding: 22px 28px 16px;
+  flex: 0 0 auto;
+}
+.settings-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0 28px 14px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--soft);
+  flex: 0 0 auto;
+}
+.settings-tabs button {
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 10px 4px;
+  color: var(--muted);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.settings-tabs button[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--green);
+  box-shadow: 0 2px 6px #2b3d2812;
+  font-weight: 600;
+}
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.settings-body {
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+  padding: 8px 13px 20px;
+  flex: 1;
+  min-height: 0;
+}
+.settings-footer {
+  border-top: 1px solid var(--line);
+  padding: 16px 28px 22px;
+  flex: 0 0 auto;
+  background: var(--surface);
+}
+.settings-field-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.settings-field-grid .api-field {
+  margin-top: 0;
+}
+.settings-dialog .api-field input,
+.settings-dialog .api-field select {
+  min-height: 46px;
+  font-size: 14px;
+}
+.settings-dialog .provider-choice legend {
+  padding: 0 0 12px;
+  font-size: 14px;
+}
+.settings-dialog .api-switches {
+  margin: 0;
+  gap: 8px;
+}
+.settings-dialog .settings-actions {
+  justify-content: space-between;
+  margin-top: 14px;
+}
+.settings-dialog .settings-actions .settings-note {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+.settings-dialog .settings-actions > .primary {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.settings-dialog .settings-error,
+.settings-dialog .settings-success {
+  margin: 10px 0 0;
+}
+.settings-test-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.settings-test-row > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.settings-audio {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
 }
 .settings-heading h2 {
   font-size: 23px;
@@ -301,6 +425,10 @@ button {
   margin-top: 14px;
   font-size: 12px;
 }
+.api-practice-status .practice-mode-status {
+  white-space: normal;
+  max-width: 100%;
+}
 .partner-failure p {
   color: #94614f;
   font-size: 13px;
@@ -370,14 +498,32 @@ button {
   overflow-wrap: anywhere;
 }
 @media (max-width: 540px) {
-  .header-tools {
-    gap: 2px;
-  }
-  .header-tools .build-status {
-    display: none;
-  }
   .settings-dialog {
-    padding: 20px;
+    width: calc(100vw - 24px);
+    height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+  .settings-heading {
+    padding: 18px 20px 14px;
+  }
+  .settings-tabs {
+    margin: 0 20px 10px;
+  }
+  .settings-tabs button {
+    font-size: 12px;
+  }
+  .settings-body {
+    padding: 8px 5px 16px;
+  }
+  .settings-footer {
+    padding: 12px 20px 16px;
+  }
+  .settings-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .settings-dialog .settings-actions .settings-note {
+    font-size: 11px;
   }
 }
 .setup-layout {
@@ -664,6 +810,15 @@ summary {
   border-radius: 12px;
   color: #984d3b;
   font-size: 14px;
+}
+.practice-progress {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.practice-progress .progress {
+  flex: 1;
+  min-width: 0;
 }
 .progress {
   display: flex;
@@ -1224,19 +1379,21 @@ audio {
   }
   .site-header {
     min-height: 82px;
-    flex-wrap: wrap;
-    gap: 8px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
     padding: 16px 0;
   }
   .site-header .brand {
-    white-space: nowrap;
+    align-self: flex-start;
   }
   .site-header .header-tools {
     flex-wrap: wrap;
-    gap: 8px;
+    justify-content: flex-end;
+    gap: 6px;
   }
   .site-header .header-tools .quiet-button {
-    white-space: nowrap;
+    padding: 9px 6px;
   }
   .brand {
     font-size: 21px;
@@ -1251,8 +1408,15 @@ audio {
     font-size: 13px;
     margin-left: 6px;
   }
-  .build-status {
-    font-size: 10px;
+  .practice-progress {
+    flex-wrap: wrap;
+    gap: 0;
+  }
+  .practice-progress .progress {
+    flex-basis: 100%;
+  }
+  .practice-progress .practice-mode-status {
+    margin: 0 0 16px;
   }
   .setup-layout {
     display: block;

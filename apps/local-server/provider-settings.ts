@@ -1,4 +1,15 @@
-import { DEFAULT_VOICE } from "../../packages/api-contracts/providers.ts";
+import {
+  DEFAULT_VOICE,
+  DEFAULT_REALTIME,
+} from "../../packages/api-contracts/providers.ts";
+import {
+  qwenRealtimeUrl,
+  testQwenRealtime,
+} from "../../packages/ai-adapters/qwen-realtime.ts";
+import type {
+  CredentialProvider,
+  RealtimeSettings,
+} from "../../packages/api-contracts/providers.ts";
 import {
   readFileSync,
   writeFileSync,
@@ -21,6 +32,7 @@ import {
 } from "../../packages/ai-adapters/providers.ts";
 
 const ids = ["openai", "deepseek", "gemini"] as const;
+const credentialIds = [...ids, "qwen"] as const;
 const model = z
   .string()
   .trim()
@@ -45,10 +57,32 @@ const updateSchema = z
         openai: z.string().max(4096).optional(),
         deepseek: z.string().max(4096).optional(),
         gemini: z.string().max(4096).optional(),
+        qwen: z.string().max(4096).optional(),
       })
       .strict()
       .optional(),
-    clearKeys: z.array(z.enum(ids)).max(3).optional(),
+    clearKeys: z.array(z.enum(credentialIds)).max(4).optional(),
+    realtime: z
+      .object({
+        provider: z.enum(["gemini", "qwen"]).optional(),
+        endpoint: z
+          .string()
+          .trim()
+          .max(500)
+          .refine((value) => {
+            try {
+              qwenRealtimeUrl(value, DEFAULT_REALTIME.model);
+              return true;
+            } catch {
+              return false;
+            }
+          })
+          .optional(),
+        model: model.optional(),
+        voice: model.optional(),
+      })
+      .strict()
+      .optional(),
     transcription: z
       .object({
         enabled: z.boolean().optional(),
@@ -81,6 +115,7 @@ type Saved = {
     provider: "openai" | "gemini";
   };
   voice: typeof DEFAULT_VOICE;
+  realtime: RealtimeSettings;
   configVersion: number;
 };
 export class ProviderSettingsStore {
@@ -99,9 +134,10 @@ export class ProviderSettingsStore {
       provider: "gemini",
     },
     voice: { ...DEFAULT_VOICE },
+    realtime: { ...DEFAULT_REALTIME },
     configVersion: 1,
   };
-  private keys: Partial<Record<ProviderId, string>> = {};
+  private keys: Partial<Record<CredentialProvider, string>> = {};
   readonly storage: "dpapi" | "memory";
   private generation = 1;
   constructor(
@@ -128,6 +164,7 @@ export class ProviderSettingsStore {
           provider: clean.transcription?.provider ?? "openai",
         },
         voice: { ...DEFAULT_VOICE, ...clean.voice },
+        realtime: { ...DEFAULT_REALTIME, ...clean.realtime },
         configVersion: Number.isInteger(parsed.configVersion)
           ? parsed.configVersion
           : 1,
@@ -143,6 +180,7 @@ export class ProviderSettingsStore {
             openai: z.string().max(4096).optional(),
             deepseek: z.string().max(4096).optional(),
             gemini: z.string().max(4096).optional(),
+            qwen: z.string().max(4096).optional(),
           })
           .strict()
           .parse(
@@ -183,28 +221,30 @@ export class ProviderSettingsStore {
       throw new ProviderError("KEYSTORE_WRITE_FAILED");
     return result.stdout;
   }
-  private envKey(id: ProviderId) {
+  private envKey(id: CredentialProvider) {
     return (
       this.env[
-        id === "gemini"
-          ? "GEMINI_API_KEY"
-          : id === "deepseek"
-            ? "DEEPSEEK_API_KEY"
-            : "OPENAI_API_KEY"
+        id === "qwen"
+          ? "DASHSCOPE_API_KEY"
+          : id === "gemini"
+            ? "GEMINI_API_KEY"
+            : id === "deepseek"
+              ? "DEEPSEEK_API_KEY"
+              : "OPENAI_API_KEY"
       ]?.trim() || ""
     );
   }
-  private key(id: ProviderId) {
+  private key(id: CredentialProvider) {
     return this.envKey(id) || this.keys[id] || "";
   }
   view(): ProviderSettings {
     return {
       ...structuredClone(this.settings),
       hasKey: Object.fromEntries(
-        ids.map((id) => [id, !!this.key(id)]),
+        credentialIds.map((id) => [id, !!this.key(id)]),
       ) as ProviderSettings["hasKey"],
       keySource: Object.fromEntries(
-        ids.map((id) => [
+        credentialIds.map((id) => [
           id,
           this.envKey(id) ? "env" : this.keys[id] ? this.storage : "none",
         ]),
@@ -228,7 +268,7 @@ export class ProviderSettingsStore {
       throw new ProviderError("ENV_KEY_CANNOT_BE_CLEARED");
     const nextKeys = { ...this.keys };
     for (const id of patch.clearKeys ?? []) delete nextKeys[id];
-    for (const id of ids) {
+    for (const id of credentialIds) {
       const value = patch.keys?.[id]?.trim();
       if (value) {
         if (/[\r\n]/.test(value)) throw new ProviderError("INVALID_API_KEY");
@@ -242,6 +282,7 @@ export class ProviderSettingsStore {
       models: { ...this.settings.models, ...patch.models },
       transcription: { ...this.settings.transcription, ...patch.transcription },
       voice: { ...this.settings.voice, ...patch.voice },
+      realtime: { ...this.settings.realtime, ...patch.realtime },
       configVersion: this.settings.configVersion + 1,
     };
     if (this.persistent) {
@@ -282,13 +323,20 @@ export class ProviderSettingsStore {
       throw new ProviderError("TRANSCRIPTION_REQUIRED");
     if (id === "gemini" && this.settings.voice.enabled && !this.key("gemini"))
       throw new ProviderError("PROVIDER_KEY_REQUIRED");
+    const qwen =
+      this.settings.realtime.provider === "qwen" && this.settings.voice.live;
+    if (qwen && !this.key("qwen")) throw new ProviderError("QWEN_KEY_REQUIRED");
     return {
       mode: "api",
       id,
       model: this.settings.models[id],
       transcriptionModel: this.settings.transcription.model,
       transcriptionProvider: this.settings.transcription.provider,
-      voice: id === "gemini" ? { ...this.settings.voice } : undefined,
+      voice:
+        id === "gemini"
+          ? { ...this.settings.voice, live: !qwen && this.settings.voice.live }
+          : undefined,
+      ...(qwen ? { realtime: { ...this.settings.realtime } } : {}),
       configVersion: this.settings.configVersion,
       dataScope: synthetic ? "synthetic" : "adult",
     };
@@ -319,6 +367,37 @@ export class ProviderSettingsStore {
     )
       throw new ProviderError("VOICE_NOT_CONFIGURED");
     return { ...locked.voice, key: this.key("gemini") };
+  }
+  liveConfig(locked: LockedProvider) {
+    this.config(locked);
+    if (locked.realtime?.provider === "qwen") {
+      if (
+        !this.key("qwen") ||
+        !this.settings.voice.live ||
+        this.settings.realtime.provider !== "qwen"
+      )
+        throw new ProviderError("QWEN_KEY_REQUIRED");
+      return { ...locked.realtime, key: this.key("qwen") };
+    }
+    const voice = this.voiceConfig(locked);
+    return {
+      provider: "gemini" as const,
+      model: voice.liveModel,
+      voice: voice.partner,
+      endpoint: "",
+      key: voice.key,
+    };
+  }
+  async testRealtime() {
+    // This explicit test sends only a synthetic greeting, independent of practice consent.
+    if (!this.key("qwen")) throw new ProviderError("QWEN_KEY_REQUIRED");
+    const stamp = this.stamp();
+    const result = await testQwenRealtime(
+      this.key("qwen"),
+      this.settings.realtime,
+    );
+    this.assertStamp(stamp);
+    return result;
   }
   speechProfile() {
     return {

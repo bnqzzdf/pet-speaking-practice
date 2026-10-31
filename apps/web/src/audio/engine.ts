@@ -25,6 +25,9 @@ export class AudioEngine {
   get running() {
     return this.context?.state === "running";
   }
+  get playing() {
+    return this.sources.size > 0;
+  }
   async unlock() {
     if (!this.context) {
       this.context = new AudioContext();

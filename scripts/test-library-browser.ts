@@ -97,6 +97,82 @@ page.on("response", (r) => {
   if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
 });
 try {
+  // Route changes must preserve the page edges, brand, and header height.
+  for (const width of [1280, 768, 720, 390, 320]) {
+    await page.setViewportSize({ width, height: 960 });
+    let baseline: unknown;
+    for (const route of ["home", "library", "records"]) {
+      await page.goto(
+        `http://127.0.0.1:5175/#/${route === "home" ? "" : route}`,
+      );
+      await expect(
+        page.getByRole("navigation", { name: "主导航" }),
+      ).toBeVisible();
+      if (route === "home") {
+        await page
+          .getByRole("radio", { name: "本机演示搭档", exact: true })
+          .check();
+        await expect(
+          page.locator(".setup-card .practice-mode-status"),
+        ).toHaveText("本机练习");
+      }
+      await expect(
+        page.locator(".site-header .practice-mode-status"),
+      ).toHaveCount(0);
+      await page.locator(".site-header").scrollIntoViewIfNeeded();
+      const geometry = await page.evaluate(() => {
+        const [header, brand, icon, name] = [
+          ".site-header",
+          ".brand",
+          ".brand-mark",
+          ".brand-name",
+        ].map((selector) => {
+          const element = document.querySelector(selector)!;
+          const { x, y, width, height } = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return {
+            x,
+            y,
+            width,
+            height,
+            fontSize: style.fontSize,
+            fontWeight: style.fontWeight,
+          };
+        });
+        return {
+          header,
+          brand,
+          icon,
+          name,
+          overflow: document.documentElement.scrollWidth > innerWidth,
+        };
+      });
+      expect(geometry.overflow).toBe(false);
+      if (route === "home") baseline = geometry;
+      else
+        expect(geometry, `${route} must align with home at ${width}px`).toEqual(
+          baseline,
+        );
+      if (width === 1280 || width === 390) {
+        await page.screenshot({
+          path: `${output}/header-${route}-${width}.png`,
+          animations: "disabled",
+        });
+      }
+      if (route === "home") {
+        await page.getByRole("radio", { name: "AI 搭档", exact: true }).check();
+        await expect(
+          page.locator(".setup-card .practice-mode-status"),
+        ).not.toHaveText("本机练习");
+      } else {
+        await page.getByRole("link", { name: "PET 口语练习室首页" }).click();
+        await expect(
+          page.getByRole("region", { name: "设置练习" }),
+        ).toBeVisible();
+      }
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 960 });
   await page.goto("http://127.0.0.1:5175/");
   await page.getByRole("button", { name: "更换题组", exact: true }).click();
   await expect(page.locator(".question-picker[open] article")).toHaveCount(
@@ -141,6 +217,45 @@ try {
   await page.setViewportSize({ width: 1280, height: 960 });
   await page.goto("http://127.0.0.1:5175/#/library");
   await expect(page.locator(".library-card")).toHaveCount(12);
+  const createButton = page.getByRole("button", { name: "新建", exact: true });
+  await expect(
+    page.getByRole("button", { name: /选择全部筛选结果/ }),
+  ).toBeHidden();
+  await createButton.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("button", { name: "新建 Part 1", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(createButton).toBeFocused();
+  await expect(createButton).toHaveAttribute("aria-expanded", "false");
+  await createButton.click();
+  await page.getByRole("heading", { name: "题库", exact: true }).click();
+  await expect(createButton).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: "全部", exact: true }).click();
+  await page.screenshot({
+    path: `${output}/library-toolbar-desktop.png`,
+    animations: "disabled",
+  });
+  await createButton.click();
+  await page.screenshot({
+    path: `${output}/library-create-menu.png`,
+    animations: "disabled",
+  });
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.getByRole("heading", { name: "题库", exact: true }).click();
+  await page.screenshot({
+    path: `${output}/library-toolbar-mobile.png`,
+    animations: "disabled",
+  });
+  await page.setViewportSize({ width: 1280, height: 960 });
   await page.getByRole("button", { name: "Part 1", exact: true }).click();
   await expect(page.locator(".library-card-text")).toHaveCount(20);
   await page.getByLabel("选择本页", { exact: true }).check();
@@ -175,6 +290,7 @@ try {
     fullPage: false,
   });
   await page.getByRole("button", { name: "Part 2", exact: true }).click();
+  await createButton.click();
   await page.getByRole("button", { name: "新建 Part 2", exact: true }).click();
   await page.getByLabel("题名", { exact: true }).fill("浏览器测试照片");
   await page.getByLabel("选择题图文件").setInputFiles({
@@ -245,6 +361,7 @@ try {
   await page.screenshot({ path: `${output}/part2-practice.png` });
   await page.getByRole("button", { name: "题库", exact: true }).click();
   await expect(page.locator(".library-heading h1")).toHaveText("题库");
+  await createButton.click();
   await page.getByRole("button", { name: "新建 Part 3", exact: true }).click();
   await page.getByLabel("题名", { exact: true }).fill("浏览器测试讨论");
   await page.getByLabel("选择题图文件").setInputFiles({
@@ -339,6 +456,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 960 });
   // Part 1/4 editing, fixed followups and independent practice use the same library.
   for (const part of [1, 4]) {
+    await createButton.click();
     await page
       .getByRole("button", { name: `新建 Part ${part}`, exact: true })
       .click();
@@ -378,6 +496,7 @@ try {
   await page.getByRole("button", { name: "生成新版本", exact: true }).click();
   await expect.poll(() => calls).toBe(4);
   await page.getByRole("searchbox").fill("");
+  await createButton.click();
   await page.getByRole("button", { name: "新建题组", exact: true }).click();
   await page.getByLabel("题组名称").fill("浏览器完整题组");
   const qs = service.library.list(),

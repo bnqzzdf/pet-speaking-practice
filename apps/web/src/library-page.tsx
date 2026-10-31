@@ -5,7 +5,7 @@ import type {
   SpeechPlan,
   SpeechJob,
 } from "../../../packages/api-contracts/library";
-import { Icon } from "./ui";
+import { SiteHeader } from "./site-header";
 import { ProviderSettingsDialog } from "./provider-settings";
 import type { ProviderSettings } from "../../../packages/api-contracts/providers";
 import { errorMessage } from "./errors";
@@ -86,6 +86,29 @@ export function LibraryPage({
   const [jobs, setJobs] = useState<SpeechJob[]>([]),
     [settings, setSettings] = useState<ProviderSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const createMenu = useRef<HTMLDivElement>(null);
+  const createTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!createOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!createMenu.current?.contains(event.target as Node))
+        setCreateOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCreateOpen(false);
+        createTrigger.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [createOpen]);
   const [editingSet, setSetEditing] = useState<SetSummary | null | undefined>(
     undefined,
   );
@@ -307,67 +330,107 @@ export function LibraryPage({
     );
   return (
     <main className="app-shell library-shell">
-      <header className="site-header">
-        <a className="library-brand" href="#/">
-          <span className="brand-mark">
-            <Icon name="mic" />
-          </span>
-          PET 口语练习室
+      <SiteHeader>
+        <a className="quiet-button" href="#/">
+          返回练习
         </a>
-        <div className="header-tools">
-          <a href="#/">返回练习</a>
-          <a href="#/records">练习记录</a>
-          <button
-            className="quiet-button"
-            onClick={() => setSettingsOpen(true)}
-            disabled={!settings}
-          >
-            API 设置
-          </button>
-        </div>
-      </header>
+        <a className="quiet-button" href="#/records">
+          练习记录
+        </a>
+        <button
+          className="quiet-button"
+          onClick={() => setSettingsOpen(true)}
+          disabled={!settings}
+        >
+          API 设置
+        </button>
+      </SiteHeader>
       <div className="library-heading">
         <h1>题库</h1>
-        <div className="library-actions">
-          <button
-            className="quiet-button"
-            disabled={busy}
-            onClick={() => edit(empty(1))}
-          >
-            新建 Part 1
-          </button>
+        <div className="library-actions library-heading-actions">
           <button
             className="outline-button"
-            disabled={busy}
-            onClick={() => edit(empty(2))}
+            aria-expanded={transferOpen}
+            aria-controls="library-transfer"
+            onClick={() => setTransferOpen((open) => !open)}
           >
-            新建 Part 2
+            导入 / 导出
           </button>
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() => edit(empty(3))}
-          >
-            新建 Part 3
-          </button>
-          <button
-            className="quiet-button"
-            disabled={busy}
-            onClick={() => edit(empty(4))}
-          >
-            新建 Part 4
-          </button>
-          <button
-            className="outline-button"
-            onClick={() => {
-              setEditing(null);
-              setSetEditing(null);
+          <div
+            className="library-create"
+            ref={createMenu}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget))
+                setCreateOpen(false);
             }}
           >
-            新建题组
-          </button>
+            <button
+              className="primary"
+              ref={createTrigger}
+              disabled={busy}
+              aria-expanded={createOpen}
+              aria-controls="library-create-options"
+              onClick={() => setCreateOpen((open) => !open)}
+            >
+              <span aria-hidden="true">＋</span>
+              新建
+              <svg
+                className="library-chevron"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                aria-hidden="true"
+              >
+                <path d="m4 6 4 4 4-4" />
+              </svg>
+            </button>
+            <div
+              id="library-create-options"
+              className="library-menu library-create-options"
+              hidden={!createOpen}
+              role="group"
+              aria-label="新建类型"
+            >
+              {([1, 2, 3, 4] as const).map((part) => (
+                <button
+                  key={part}
+                  disabled={busy}
+                  onClick={() => {
+                    setCreateOpen(false);
+                    edit(empty(part));
+                  }}
+                >
+                  新建 Part {part}
+                </button>
+              ))}
+              <button
+                disabled={busy}
+                onClick={() => {
+                  setCreateOpen(false);
+                  setEditing(null);
+                  setSetEditing(null);
+                  createTrigger.current?.focus();
+                }}
+              >
+                新建题组
+              </button>
+            </div>
+          </div>
         </div>
       </div>
+      <LibraryTransferPanel
+        open={transferOpen}
+        ids={selected.length ? selected : visible.map((q) => q.id)}
+        onImported={async () => {
+          setSelected([]);
+          setFilter("all");
+          setSearch("");
+          setTopic("");
+          setPage(1);
+          await load();
+        }}
+      />
       {error && (
         <div className="error" role="alert">
           {error}
@@ -644,18 +707,7 @@ export function LibraryPage({
           onClose={() => setSetEditing(undefined)}
         />
       )}
-      <LibraryTransferPanel
-        ids={selected.length ? selected : visible.map((q) => q.id)}
-        onImported={async () => {
-          setSelected([]);
-          setFilter("all");
-          setSearch("");
-          setTopic("");
-          setPage(1);
-          await load();
-        }}
-      />
-      <div className="library-toolbar" ref={resultsStart}>
+      <div className="library-browse" ref={resultsStart}>
         <div className="library-tabs" aria-label="题库筛选">
           {[
             ["all", "全部"],
@@ -678,72 +730,81 @@ export function LibraryPage({
             </button>
           ))}
         </div>
-        <input
-          type="search"
-          aria-label="搜索题目"
-          placeholder="搜索题目"
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-            setSelected([]);
-          }}
-        />
-        {filter !== "sets" && (
-          <>
-            <select
-              aria-label="主题筛选"
-              value={topic}
-              onChange={(e) => {
-                setTopic(e.target.value);
-                setPage(1);
-                setSelected([]);
-              }}
-            >
-              <option value="">全部主题</option>
-              {[
-                ...new Set(
-                  questions.flatMap((q) =>
-                    q.tags
-                      .split(/[,，;；]/)
-                      .map((s) => s.trim())
-                      .filter(Boolean),
+        <div className="library-toolbar">
+          <input
+            type="search"
+            aria-label="搜索题目"
+            placeholder="搜索题目"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+              setSelected([]);
+            }}
+          />
+          {filter !== "sets" && (
+            <>
+              <select
+                aria-label="主题筛选"
+                value={topic}
+                onChange={(e) => {
+                  setTopic(e.target.value);
+                  setPage(1);
+                  setSelected([]);
+                }}
+              >
+                <option value="">全部主题</option>
+                {[
+                  ...new Set(
+                    questions.flatMap((q) =>
+                      q.tags
+                        .split(/[,，;；]/)
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    ),
                   ),
-                ),
-              ]
-                .sort()
-                .map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-            </select>
-            <button
-              className="quiet-button"
-              disabled={!visible.some((q) => q.status === "enabled")}
-              onClick={() => {
-                const pool = visible.filter((q) => q.status === "enabled");
-                const q = pool[Math.floor(Math.random() * pool.length)];
-                if (q) onPractice(`question:${q.id}`, q.part);
-              }}
-            >
-              随机练一题
-            </button>
-          </>
-        )}
-        <button
-          className="outline-button"
-          disabled={busy}
-          onClick={() => void action(() => prepare({ all: true }))}
-        >
-          准备全部语音
-        </button>
+                ]
+                  .sort()
+                  .map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+              </select>
+              <button
+                className="quiet-button library-random"
+                disabled={!visible.some((q) => q.status === "enabled")}
+                onClick={() => {
+                  const pool = visible.filter((q) => q.status === "enabled");
+                  const q = pool[Math.floor(Math.random() * pool.length)];
+                  if (q) onPractice(`question:${q.id}`, q.part);
+                }}
+              >
+                随机练一题
+              </button>
+            </>
+          )}
+          <button
+            className="outline-button"
+            disabled={busy}
+            onClick={() => void action(() => prepare({ all: true }))}
+          >
+            准备全部语音
+          </button>
+        </div>
       </div>
       {filter !== "sets" && (
         <div className="library-selection">
           <label>
             <input
               type="checkbox"
+              disabled={!pageQuestions.length}
+              ref={(input) => {
+                if (input)
+                  input.indeterminate =
+                    pageQuestions.some((q) => selected.includes(q.id)) &&
+                    !pageQuestions.every((q) => selected.includes(q.id));
+              }}
               checked={
                 pageQuestions.length > 0 &&
                 pageQuestions.every((q) => selected.includes(q.id))
@@ -760,7 +821,33 @@ export function LibraryPage({
             />
             选择本页
           </label>
-          <label>
+          <span className="library-selection-count">
+            {selected.length ? `已选 ${selected.length} 项` : `共 ${total} 项`}
+          </span>
+          {selected.length > 0 && (
+            <div className="library-bulk-actions">
+              <button
+                className="quiet-button"
+                disabled={selected.length === visible.length}
+                onClick={() => setSelected(visible.map((q) => q.id))}
+              >
+                选择全部筛选结果（{visible.length}）
+              </button>
+              <button
+                className="quiet-button"
+                disabled={busy}
+                onClick={() =>
+                  void action(() => prepare({ questionIds: selected }))
+                }
+              >
+                准备所选语音（{selected.length}）
+              </button>
+              <button className="quiet-button" onClick={() => setSelected([])}>
+                清除选择（{selected.length}）
+              </button>
+            </div>
+          )}
+          <label className="library-archived">
             <input
               type="checkbox"
               checked={showArchived}
@@ -772,35 +859,13 @@ export function LibraryPage({
             />
             显示归档
           </label>
-          <button
-            className="quiet-button"
-            disabled={!visible.length}
-            onClick={() => setSelected(visible.map((q) => q.id))}
-          >
-            选择全部筛选结果（{visible.length}）
-          </button>
-          {selected.length > 0 && (
-            <button className="quiet-button" onClick={() => setSelected([])}>
-              清除选择（{selected.length}）
-            </button>
-          )}
-          {selected.length > 0 && (
-            <button
-              className="quiet-button"
-              disabled={busy}
-              onClick={() =>
-                void action(() => prepare({ questionIds: selected }))
-              }
-            >
-              准备所选语音（{selected.length}）
-            </button>
-          )}
         </div>
       )}
       <Pagination
         page={currentPage}
         pages={pages}
         total={total}
+        showTotal={filter === "sets"}
         onChange={changePage}
       />
       {filter === "sets" ? (

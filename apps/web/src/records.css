@@ -1,13 +1,9 @@
 .records-shell {
-  max-width: 1120px;
   padding-bottom: 64px;
 }
 .records-shell a {
   text-decoration: none;
   color: inherit;
-}
-.records-shell .records-brand {
-  display: flex;
 }
 .records-heading {
   display: flex;

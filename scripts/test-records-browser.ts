@@ -60,6 +60,45 @@ const other = service.create("SET-01", "test", "single", 1, "A", true),
 old.phase = "FINISHED";
 old.endedEarly = true;
 service.save(old);
+const discussion = service.create("SET-00", "test", "single", 3, "A", true),
+  pair = service.read(discussion.state.id),
+  task = service.pack(pair).p3;
+pair.phase = "PROMPT";
+service.save(pair);
+for (const [index, text] of [
+  "I prefer the bus.",
+  "Yes, it is cheaper.",
+].entries()) {
+  pair.turns.push({
+    id: `discussion-turn-${index}`,
+    part: 3,
+    questionId: task.id,
+    status: "answered",
+    text,
+    recordingIds: [],
+    synthetic: true,
+    excluded: false,
+    followup: false,
+  });
+  if (index === 0) {
+    // Keep the partner between the two candidate turns in the conversation log.
+    service.save(pair);
+    service.conversations.put(pair.id, {
+      id: "discussion-partner",
+      role: "partner",
+      part: 3,
+      questionId: task.id,
+      text: "I agree. The bus is convenient.",
+      source: "model",
+      status: "completed",
+      createdAt: Date.now(),
+      playedMs: 0,
+      recordingIds: [],
+    });
+  }
+}
+pair.phase = "FINISHED";
+service.save(pair);
 const server = createApp(service).listen(0, "127.0.0.1");
 await once(server, "listening");
 const port = (server.address() as { port: number }).port;
@@ -92,14 +131,14 @@ page.on("response", (r) => {
 });
 try {
   await page.goto("http://127.0.0.1:5174/#/records");
-  await expect(page.locator(".record-card")).toHaveCount(2);
+  await expect(page.locator(".record-card")).toHaveCount(3);
   await page.getByRole("searchbox").fill("no matching record");
   await expect(page.locator(".record-card")).toHaveCount(0);
   await page.getByRole("searchbox").fill("");
   await page.getByLabel("筛选练习状态").selectOption("completed");
-  await expect(page.locator(".record-card")).toHaveCount(1);
+  await expect(page.locator(".record-card")).toHaveCount(2);
   await page.screenshot({ path: `${output}/list.png`, fullPage: true });
-  await page.locator(".record-card").click();
+  await page.locator(`.record-card[href="#/records/${s.id}"]`).click();
   await expect(
     page.getByRole("button", { name: "导出评分材料", exact: true }),
   ).toBeVisible();
@@ -112,6 +151,7 @@ try {
     .click();
   await expect(page.locator(".record-entry.examiner audio")).toBeVisible();
   const candidate = page.locator(".record-entry.candidate");
+  await expect(candidate.locator(".record-question")).toHaveCount(1);
   await candidate
     .getByRole("button", { name: "回听", exact: true })
     .nth(1)
@@ -156,13 +196,32 @@ try {
   await page.reload();
   await expect(candidate).toBeVisible();
   await page.getByRole("link", { name: "全部练习记录", exact: false }).click();
-  await expect(page.locator(".record-card")).toHaveCount(2);
+  await expect(page.locator(".record-card")).toHaveCount(3);
+  await page.locator(`.record-card[href="#/records/${pair.id}"]`).click();
+  await expect(page.locator(".record-entry.candidate")).toHaveCount(2);
+  await expect(page.locator(".record-question")).toHaveCount(0);
+  await expect(page.locator(".record-entry.examiner .record-text")).toHaveText(
+    task.intro,
+  );
+  await expect(page.locator(".record-entry .record-text")).toHaveText([
+    task.intro,
+    "I prefer the bus.",
+    "I agree. The bus is convenient.",
+    "Yes, it is cheaper.",
+  ]);
+  await page.screenshot({
+    path: `${output}/discussion-mobile.png`,
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.screenshot({ path: `${output}/discussion.png`, fullPage: true });
+  await page.getByRole("link", { name: "全部练习记录", exact: false }).click();
   await page.getByRole("link", { name: "返回练习", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "练习记录", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "练习记录", exact: true }).click();
-  await expect(page.locator(".record-card")).toHaveCount(2);
+  await expect(page.locator(".record-card")).toHaveCount(3);
   if (errors.length) throw Error(errors.join("\n"));
   console.log(
     "PASS: library filters, persistent detail route, picture, inline playback, original audio download, WAV assessment ZIP, Markdown, mobile layout and practice navigation; no real API calls.",

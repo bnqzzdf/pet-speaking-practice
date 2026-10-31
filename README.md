@@ -1,18 +1,30 @@
 # PET 小小口语练习室
 
-当前版本已接入 **Gemini 全语音流程**：虚拟考官自动播题、录音转写、实时搭档和练后反馈，只需 Gemini API key。固定题与图片来自私有练习包。全新配置仍需显式启用 API；本机演示不调用外部模型。原有成人/虚构数据测试开关保留。
+面向 B1 Preliminary（PET）的本地口语练习应用，支持 Part 1–4 单项与完整模拟、自建题库、虚拟考官、AI 实时搭档、录音回听与材料导出。
+
+**Gemini 全语音流程**只需 Gemini API key；Part 3 也可独立切换为千问 Qwen-Omni。全新配置需显式启用 API；文字演示不调用外部模型。题库、练习记录和密钥保存在本机，公开仓库不包含私有题包或录音。
 
 ## 启动
 
-要求 Node.js 24+，在本目录运行：
+要求 Node.js 24+；推荐 Windows，密钥持久保存使用当前 Windows 用户的 DPAPI。在本目录运行：
 
 ```powershell
-npm install
-npm run import:content
+git clone https://github.com/bnqzzdf/pet-speaking-practice.git
+cd pet-speaking-practice
+npm ci
 npm run dev
 ```
 
-打开 http://127.0.0.1:5173 。默认导入器从本机原插件只读目录复制内容；其他机器设置 `PET_SOURCE_DIR` 指向同一结构的获准私有材料。原文与原图导入 `content/private/`，不进入 Git。
+打开 [本地练习页面](http://127.0.0.1:5173)。前端使用 5173 端口，本地 API 使用 8787 端口。首次启动可直接在「题库」新建题目，或通过 JSON / Excel 题包导入。
+
+如果已有获准使用的原插件材料，可在启动服务前导入；`PET_SOURCE_DIR` 指向包含 `references/` 和 `assets/` 的材料根目录：
+
+```powershell
+$env:PET_SOURCE_DIR = "D:\Materials\pet-instructions"
+npm run import:content
+```
+
+原文与原图复制到 `content/private/`；导入生成的 `content/source-register.json` 仅保留在本机，均不进入 Git。
 
 首页选择题组，点击“开始模拟”。如果缺少考官声音，会先显示待生成数量，点击“准备并开始”后生成并缓存，准备完成再创建练习。也可提前在「题库」批量准备。已有声音直接播放，不再调用 TTS；之后自动开始收音。Part 1/4 检测到回答后的停顿会自动提交。Part 2 单项练习默认 3 分钟，完整练习默认 1 分钟，开始前可选 1／2／3 分钟；从首次发言起显示本段用时，到时自动提交，思考停顿不会提前截断，也可点「我说完了」提前提交。辅助模式从开始录音起计时，暂停后续录另起一段计时。Part 3 直接说话，搭档会接话，也可插话打断。讨论结束时点击“结束讨论”确认进入下一部分。
 
@@ -24,7 +36,7 @@ npm run dev
 
 打开顶部 **题库**：
 
-首页先选择完整练习或 Part，再点击 **更换题组 / 更换题目**。选题面板支持搜索、主题筛选、图片预览与分页；单项练习也可选择某个题组的对应部分。组卷的 Part 1/4 支持一次多选，已加入题目不会重复添加。
+首页先选择完整练习或 Part，再点击 **更换题组 / 更换题目**。选题面板支持搜索、主题筛选、图片预览与分页；单项练习也可选择某个题组的对应部分。题库右上角的 **新建** 菜单可创建 Part 1–4 或题组，**导入 / 导出** 按需展开。组卷的 Part 1/4 支持一次多选，已加入题目不会重复添加。
 
 题库默认打开 Part 2，图片题每页 12 道，Part 1/4 用紧凑列表、每页 20 道。分类、筛选、页码会保存在浏览器，编辑返回保留位置。批量操作可选择本页，或选择全部筛选结果；跨页选择会保留，切换筛选时清空。
 
@@ -47,29 +59,58 @@ npm run dev
 
 点击右上角 **练习记录** 查看这台电脑保存的历史场次，可搜索题组/日期并筛选完成状态。考后也可点 **查看记录与导出录音** 直接打开本场详情。练习进行中从此入口进入记录页会先暂停。
 
-详情按 Part 展示题目、考官、考生和搭档，每段音频都在对应发言下回听或 **下载录音**。可保留原格式，或选择 **转换为 WAV**；不会修改数据库中的原录音。
+详情按 Part 展示题目、考官、考生和搭档，每段音频都在对应发言下回听或 **下载录音**。Part 3 的题目保留在考官开场，双方发言不再逐条引用题目；文本导出使用相同逻辑，旧记录补充题目时也会去重。可保留原格式，或选择 **转换为 WAV**；不会修改数据库中的原录音。
 
 **导出评分材料** 下载 ZIP，包含录音、原题图片、`conversation.md`、文件对应清单 `manifest.json` 和 `assessment-guide.md`。可以交给模型/agent；目标服务不能读取 ZIP 时，先解压再上传相关文件。**仅导出文本** 不包含音频。详见 [记录与导出说明](docs/implementation/练习记录与导出.md)。
 
 ## API 接入
 
-点击右上角 **API 设置**，填写密钥和模型，保存后可显式测试连接。保存本身不调用模型。Windows 使用当前用户的 DPAPI 加密保存密钥，浏览器不持久保存密钥。
+点击右上角 **API 设置**，通过「实时搭档 / 考官语音 / 录音转写 / 文字与反馈」四个页签配置服务。保存后可显式测试连接；保存本身不调用模型。Windows 使用当前用户的 DPAPI 加密保存密钥，浏览器不持久保存密钥。
 
 - **OpenAI Responses**：Part 3 搭档、练后文字反馈；默认 `gpt-6-luna`。
 - **DeepSeek**：Part 3 搭档、练后文字反馈；默认 `deepseek-flash`。
 - **Gemini**：默认文本模型 `gemini-3.8-flash`，转写 `gemini-3.5-transcribe`，朗读 `gemini-3.8-flash-tts`，实时讨论 `gemini-3.8-live`。声音默认为考官 Kore、搭档 Puck，均可配置。
 - **录音转写**：可独立选择 Gemini 或 OpenAI，复用所选服务密钥。Gemini 全流程不需要 OpenAI key，也不使用 ChatGPT 订阅额度。
 
-在 **API 设置** 选择 Gemini，填写密钥，点击 **使用 Gemini 全流程** 并保存；旧配置不会强行改写已有的转写供应商，需用此按钮切换。首页选择 **AI 搭档** 开始。练习结束后可手动生成有引文的反馈。详见 [Gemini 全流程实现与验证](docs/implementation/Gemini全流程实现与验证.md)。
+在 **API 设置 → 文字与反馈** 选择 Gemini，填写密钥，点击 **使用 Gemini 全流程** 并保存；旧配置不会强行改写已有的转写供应商，需用此按钮切换。首页选择 **AI 搭档** 开始。练习结束后可手动生成有引文的反馈。详见 [Gemini 全流程实现与验证](docs/implementation/Gemini全流程实现与验证.md)。
+
+**千问实时搭档**：在 **API 设置 → 实时搭档** 选择 **千问 Qwen-Omni**，填写自己的百炼业务空间地址和密钥并保存。仓库中的地址为示例，需替换为自己的接入地址；预填模型为 `qwen3.8-omni-flash-realtime`，默认音色 `Tina`。点击 **测试千问语音** 验证配置并试听一条英文回复（会产生少量 API 费用）。也支持 `DASHSCOPE_API_KEY` 环境变量。普通 `compatible-mode/v1` 地址会自动转换为同一业务空间的安全 WebSocket 地址；密钥不会发到浏览器或写入普通配置文件。
+
+千问只替换 Part 3 的实时搭档；考官音频、独立录音转写和练后反馈继续使用原配置，仍需这些服务的密钥。Part 3 自动收音、打断、暂停/恢复和录音导出共用现有流程。详见 [千问实时搭档说明](docs/implementation/千问实时搭档.md)。
+
+搭档播放时，需要持续约 **600 毫秒**且音量更明确的声音才触发打断，并对播放结束后的 300 毫秒回声尾音使用同样的门槛；正常接话仍约 200 毫秒开始收音。预录缓冲保留确认期间的语音开头。此规则同时适用于 Gemini 与千问，实际效果取决于麦克风和环境。
+
+## 项目目录与提交范围
+
+| 路径                                        | 用途                                       | 纳入 Git |
+| ------------------------------------------- | ------------------------------------------ | -------- |
+| `apps/web/`                                 | React 页面、音频采集与播放、虚拟形象       | 是       |
+| `apps/local-server/`                        | 本地 HTTP / WebSocket 服务、题库和记录存储 | 是       |
+| `packages/`                                 | 考试流程、API 契约与供应商适配             | 是       |
+| `scripts/`、`tests/`                        | 内容导入、自动化测试和浏览器回归           | 是       |
+| `docs/`、`content/templates/`               | 项目文档和空白导入模板                     | 是       |
+| `.local/`、`content/private/`               | 本机数据库、加密密钥、私有题目和图片       | 否       |
+| `content/source-register.json`              | 私有材料导入来源清单                       | 否       |
+| `node_modules/`、`dist/`、`output/`、`tmp/` | 依赖、构建、测试录音 / 截图和临时文件      | 否       |
+
+`.gitignore` 同时排除环境变量文件、证书、数据库、日志和备份文件。不要将真实密钥、个人录音或私有题包放进源码、测试夹具和文档。
+
+## 验证
 
 ```powershell
 npm run check
 npm test
-npm run test:voice-browser
-npm run test:library-browser
 npm run build
+npx tsx scripts/test-gemini-browser.ts --production --isolated
+npx tsx scripts/test-gemini-browser.ts --production --qwen --isolated
+npm run test:library-browser
+npm run test:records-browser
+npm run test:part2-timing-browser
+npm run test:avatar-browser
 ```
 
 服务仅绑定本机回环地址，数据库为 `.local/pet.sqlite`。当前会话凭证保存在此浏览器本机存储，不能把本样机开放到局域网或公网。构建仅生成前端文件，不包含正式部署配置。
 
-自动化测试使用模拟 Gemini 响应和合成音频，不消耗账号额度。浏览器测试默认使用已安装的 Edge，需空闲的 5173/8787 端口；其他浏览器可设置 `PET_BROWSER_CHANNEL`。真实账号连通、自然度、延迟、固定台词听审和实际手机/扬声器仍须实测；不会输出考试分数。详细状态见 [进度与验收](docs/implementation/进度与验收.md)。
+自动化测试使用模拟供应商和合成音频，不消耗账号额度；现有练习流程测试需先导入获准使用的原材料，提供 `SET-00` 等测试种子。浏览器测试默认使用已安装的 Edge，其他浏览器可设置 `PET_BROWSER_CHANNEL`。语音测试的 `--isolated` 使用独立 API 端口和前端 5175 端口；其他脚本使用的端口需空闲，建议逐项运行。
+
+2026-10-31 已通过 76 项 Node 测试、TypeScript 检查、生产构建，以及题库、记录页、Gemini 和千问模拟语音的生产浏览器回归。真实账号连通、自然度、延迟、固定台词听审和实际手机/扬声器仍须实测；不会输出考试分数。历史状态见 [进度与验收](docs/implementation/进度与验收.md)。
