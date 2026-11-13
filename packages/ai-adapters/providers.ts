@@ -6,6 +6,7 @@ export class ProviderError extends Error {
   constructor(
     public code: string,
     public retryable = false,
+    public diagnostics?: Record<string, string | number>,
   ) {
     super(code);
   }
@@ -15,6 +16,11 @@ export interface TextConfig {
   id: ProviderId;
   model: string;
   key: string;
+}
+export interface InlineMedia {
+  id: string;
+  mimeType: string;
+  data: Uint8Array;
 }
 const item = z
   .object({
@@ -39,10 +45,17 @@ export async function requestJson(
   schema: z.ZodType,
   fetcher: Fetcher = fetch,
   timeout = 30_000,
+  options: { media?: InlineMedia[]; maxOutputTokens?: number } = {},
 ): Promise<unknown> {
   const serialized = JSON.stringify(input);
   if (serialized.length > 40_000)
     throw new ProviderError("PROVIDER_INPUT_TOO_LARGE");
+  const media = options.media ?? [];
+  if (media.length && config.id !== "gemini")
+    throw new ProviderError("ASSESSMENT_AUDIO_UNSUPPORTED");
+  if (media.reduce((sum, file) => sum + file.data.length, 0) > 14_000_000)
+    throw new ProviderError("ASSESSMENT_SIZE_LIMIT");
+  const outputTokens = options.maxOutputTokens ?? 1600;
   const jsonSchema = z.toJSONSchema(schema, { target: "draft-7" });
   delete jsonSchema.$schema;
   const prompt =
@@ -64,7 +77,7 @@ export async function requestJson(
         : {}),
       instructions: prompt,
       input: serialized,
-      max_output_tokens: 1600,
+      max_output_tokens: outputTokens,
       text: {
         format: {
           type: "json_schema",
@@ -87,7 +100,7 @@ export async function requestJson(
         { role: "user", content: serialized },
       ],
       response_format: { type: "json_object" },
-      max_tokens: 1600,
+      max_tokens: outputTokens,
       stream: false,
     };
   } else {
@@ -95,12 +108,28 @@ export async function requestJson(
     headers["x-goog-api-key"] = config.key;
     body = {
       systemInstruction: { parts: [{ text: prompt }] },
-      contents: [{ role: "user", parts: [{ text: serialized }] }],
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: serialized },
+            ...media.flatMap((file) => [
+              { text: `Attached asset ID: ${file.id}` },
+              {
+                inlineData: {
+                  mimeType: file.mimeType,
+                  data: Buffer.from(file.data).toString("base64"),
+                },
+              },
+            ]),
+          ],
+        },
+      ],
       generationConfig: {
         responseFormat: {
           text: { mimeType: "APPLICATION_JSON", schema: jsonSchema },
         },
-        maxOutputTokens: 1600,
+        maxOutputTokens: outputTokens,
       },
     };
   }
@@ -160,11 +189,24 @@ export async function requestJson(
     if (e instanceof ProviderError) throw e;
     throw new ProviderError("PROVIDER_INVALID_OUTPUT");
   }
+  let parsed: unknown;
   try {
-    return schema.parse(JSON.parse(text));
+    parsed = JSON.parse(text);
   } catch {
-    throw new ProviderError("PROVIDER_INVALID_OUTPUT");
+    throw new ProviderError("PROVIDER_INVALID_OUTPUT", false, {
+      stage: "json",
+    });
   }
+  const checked = schema.safeParse(parsed);
+  if (!checked.success)
+    throw new ProviderError("PROVIDER_INVALID_OUTPUT", false, {
+      stage: "schema",
+      issues: checked.error.issues
+        .slice(0, 8)
+        .map((issue) => `${issue.path.join(".")}:${issue.code}`)
+        .join(","),
+    });
+  return checked.data;
 }
 export async function boundedFetch(
   url: string,

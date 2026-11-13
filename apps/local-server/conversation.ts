@@ -30,13 +30,45 @@ export class ConversationStore {
       CREATE TABLE IF NOT EXISTS speech_reviews(audio TEXT PRIMARY KEY, reviewed_at INTEGER NOT NULL);`);
   }
   list(session: string): ConversationMessage[] {
-    return (
+    const messages: ConversationMessage[] = (
       this.db
         .prepare(
           "SELECT data FROM conversation_messages WHERE session=? ORDER BY seq",
         )
         .all(session) as { data: string }[]
     ).map((r) => JSON.parse(r.data));
+    // Older sync() calls inserted the next prompt before the answer just submitted.
+    // Match the original turn/utterance binding, including follow-ups that share
+    // a questionId. Keep repeated prompts from pause/resume before their answer.
+    for (const answer of messages.filter((m) => m.role === "candidate")) {
+      const prefix = `${session}:turn:`;
+      if (!answer.id.startsWith(prefix)) continue;
+      const epoch = answer.id.slice(prefix.length);
+      if (!/^\d+$/.test(epoch)) continue; // Live turns have a separate timeline.
+      const promptIndex = messages.findIndex(
+        (m) =>
+          m.id === `${session}:utterance:${epoch}` &&
+          m.role === "examiner" &&
+          m.part === answer.part &&
+          m.questionId === answer.questionId,
+      );
+      if (promptIndex < 0) continue;
+      const prompt = messages[promptIndex];
+      const answerIndex = messages.indexOf(answer);
+      const nextPromptIndex = messages.findIndex(
+        (m, index) =>
+          index > promptIndex &&
+          index < answerIndex &&
+          m.role === "examiner" &&
+          (m.part !== prompt.part ||
+            m.questionId !== prompt.questionId ||
+            m.text !== prompt.text),
+      );
+      if (nextPromptIndex < 0) continue;
+      messages.splice(answerIndex, 1);
+      messages.splice(nextPromptIndex, 0, answer);
+    }
+    return messages;
   }
   get(session: string, id: string): ConversationMessage | undefined {
     const row = this.db
@@ -58,6 +90,22 @@ export class ConversationStore {
     if (old) this.put(session, { ...old, ...patch, id: old.id });
   }
   sync(s: Session, pack: SetPack) {
+    // Persist completed turns before the new prompt created by the transition.
+    for (const t of s.turns) {
+      if (!this.get(s.id, t.id))
+        this.put(s.id, {
+          id: t.id,
+          role: "candidate",
+          part: t.part,
+          questionId: t.questionId,
+          text: t.text,
+          source: "transcript",
+          status: t.status === "answered" ? "completed" : "failed",
+          createdAt: Date.now(),
+          playedMs: 0,
+          recordingIds: t.recordingIds,
+        });
+    }
     if (
       ["PROMPT", "PARTNER_PLAYING"].includes(s.phase) &&
       !this.get(s.id, s.utteranceId)
@@ -75,21 +123,6 @@ export class ConversationStore {
         playedMs: 0,
         recordingIds: [],
       });
-    }
-    for (const t of s.turns) {
-      if (!this.get(s.id, t.id))
-        this.put(s.id, {
-          id: t.id,
-          role: "candidate",
-          part: t.part,
-          questionId: t.questionId,
-          text: t.text,
-          source: "transcript",
-          status: t.status === "answered" ? "completed" : "failed",
-          createdAt: Date.now(),
-          playedMs: 0,
-          recordingIds: t.recordingIds,
-        });
     }
   }
   playback(s: Session, type: string, payload: Record<string, unknown>) {

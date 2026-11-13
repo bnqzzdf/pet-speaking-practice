@@ -1,4 +1,16 @@
 const messages: Record<string, string> = {
+  REVIEW_IN_PROGRESS: "正在准备这场练习的复习建议，请稍后查看。",
+  REVIEW_ASSESSMENT_REQUIRED: "请先完成评分，再生成针对性的复习建议。",
+  REVIEW_TRANSCRIPT_REQUIRED: "复习改写需要已核对的回答文字，请等待转写核对完成。",
+  REVIEW_EVIDENCE_CHANGED: "回答或评分已更新，请根据最新评分重新生成复习建议。",
+  LOCAL_ORIGIN_REQUIRED:
+    "请从本机练习页面访问（127.0.0.1:5173 或 127.0.0.1:8787）。",
+  ASSESSMENT_IN_PROGRESS: "这场练习正在评分，请稍后查看。",
+  ASSESSMENT_EVIDENCE_CHANGED: "评分期间回答或转写已更新，请重新评分。",
+  ASSESSMENT_SIZE_LIMIT:
+    "评分材料超过 14 MB，请导出后交给支持大文件的模型评分。",
+  ASSESSMENT_AUDIO_UNSUPPORTED:
+    "当前服务无法读取录音，请使用支持音频输入的 Gemini 模型。",
   LOCAL_LIBRARY_REQUIRED: "请从本机题库页面访问。",
   IMAGE_SIZE_LIMIT: "图片超过 10 MB，请缩小后重试。",
   IMAGE_FORMAT_INVALID: "请选择 JPG、PNG 或 WebP 图片。",

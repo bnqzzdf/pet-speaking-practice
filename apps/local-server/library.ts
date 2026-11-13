@@ -1,6 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import ffprobe from "@ffprobe-installer/ffprobe";
 import ffmpeg from "@ffmpeg-installer/ffmpeg";
@@ -211,53 +219,67 @@ export class LibraryStore {
           ? "image/webp"
           : "";
     if (!mime) throw new DomainError("IMAGE_FORMAT_INVALID");
-    const probe = spawnSync(
-      ffprobe.path,
-      [
-        "-v",
-        "error",
-        "-show_entries",
-        "stream=width,height",
-        "-of",
-        "json",
-        "-i",
-        "pipe:0",
-      ],
-      { input: data, timeout: 10000, maxBuffer: 256000, windowsHide: true },
-    );
-    let width = 0,
-      height = 0;
+    // APNG demuxing can seek even for a single still frame. A pipe is not
+    // seekable, so validate through a temporary file without changing the bytes.
+    const directory = mkdtempSync(join(tmpdir(), "pet-image-"));
     try {
-      ({ width, height } = JSON.parse(probe.stdout.toString()).streams[0]);
-    } catch {
-      /* invalid image */
+      const path = join(directory, "image");
+      writeFileSync(path, data);
+      const probe = spawnSync(
+        ffprobe.path,
+        [
+          "-v",
+          "error",
+          "-show_entries",
+          "stream=width,height",
+          "-of",
+          "json",
+          "-i",
+          path,
+        ],
+        { timeout: 10000, maxBuffer: 256000, windowsHide: true },
+      );
+      let width = 0,
+        height = 0;
+      try {
+        ({ width, height } = JSON.parse(probe.stdout.toString()).streams[0]);
+      } catch {
+        /* invalid image */
+      }
+      if (
+        probe.status !== 0 ||
+        !width ||
+        !height ||
+        width * height > 25_000_000
+      )
+        throw new DomainError("IMAGE_DECODE_FAILED");
+      const decoded = spawnSync(
+        ffmpeg.path,
+        [
+          "-v",
+          "error",
+          "-xerror",
+          "-i",
+          path,
+          "-frames:v",
+          "1",
+          "-f",
+          "null",
+          "-",
+        ],
+        { timeout: 10000, maxBuffer: 256000, windowsHide: true },
+      );
+      if (decoded.status !== 0) throw new DomainError("IMAGE_DECODE_FAILED");
+      return {
+        ...(persist
+          ? this.storeAsset(data, mime)
+          : { id: `img-${hash(data)}`, sha256: hash(data), mime }),
+        width,
+        height,
+      };
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
     }
-    if (probe.status !== 0 || !width || !height || width * height > 25_000_000)
-      throw new DomainError("IMAGE_DECODE_FAILED");
-    const decoded = spawnSync(
-      ffmpeg.path,
-      [
-        "-v",
-        "error",
-        "-xerror",
-        "-i",
-        "pipe:0",
-        "-frames:v",
-        "1",
-        "-f",
-        "null",
-        "-",
-      ],
-      { input: data, timeout: 10000, maxBuffer: 256000, windowsHide: true },
-    );
-    if (decoded.status !== 0) throw new DomainError("IMAGE_DECODE_FAILED");
-    return {
-      ...(persist
-        ? this.storeAsset(data, mime)
-        : { id: `img-${hash(data)}`, sha256: hash(data), mime }),
-      width,
-      height,
-    };
   }
   asset(id: string): StoredAsset {
     const row = this.db

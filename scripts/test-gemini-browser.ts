@@ -72,6 +72,21 @@ const service: Service = new Service(
       );
     const s = current(),
       t = s.turns.find((t) => !t.excluded)!;
+    const assessmentInput = JSON.parse(body.contents[0].parts[0].text);
+    const textEvidence = {
+      turnId: t.id,
+      quote: "I think the park is better",
+      assetId: null,
+      startMs: null,
+      endMs: null,
+    };
+    const scored = {
+      score: 3,
+      reason: "You express a preference.",
+      evidence: [textEvidence],
+    };
+    const audio = assessmentInput.turns.find((turn: any) => turn.id === t.id)
+      .audio[0];
     return new Response(
       JSON.stringify({
         candidates: [
@@ -81,14 +96,32 @@ const service: Service = new Service(
               parts: [
                 {
                   text: JSON.stringify({
-                    strengths: [
-                      {
-                        turnId: t.id,
-                        quote: "I think the park is better",
-                        observation: "You express a preference.",
+                    summary: "You express a preference.",
+                    dimensions: {
+                      grammarVocabulary: scored,
+                      discourseManagement: {
+                        ...scored,
+                        reason: "The reason is connected to the preference.",
                       },
-                    ],
-                    improvements: [],
+                      pronunciation: {
+                        score: 3,
+                        reason: "The main words are intelligible.",
+                        evidence: [
+                          {
+                            turnId: t.id,
+                            quote: "",
+                            assetId: audio.id,
+                            startMs: 0,
+                            endMs: Math.min(300, audio.durationMs),
+                          },
+                        ],
+                      },
+                      interactiveCommunication: {
+                        score: null,
+                        reason: "Insufficient evidence for this dimension.",
+                        evidence: [],
+                      },
+                    },
                     nextPracticeTarget: "Give another reason.",
                   }),
                 },
@@ -542,10 +575,11 @@ try {
           .some((m) => m.transcription === "pending"),
       )
       .toBe(false);
-    await page.getByRole("button", { name: "生成反馈", exact: true }).click();
     await expect(
-      page.getByText("You express a preference.", { exact: true }),
-    ).toBeVisible();
+      page.getByRole("button", { name: "直接评分", exact: true }),
+    ).toBeEnabled();
+    await page.getByRole("button", { name: "直接评分", exact: true }).click();
+    await expect(page.locator(".assessment-summary")).toBeVisible();
     await page.screenshot({
       path: "output/gemini-browser/result.png",
       fullPage: true,
@@ -557,7 +591,7 @@ try {
     });
     assertNoErrors();
     console.log(
-      "PASS: Part 4 automatic finish, full logs, Gemini feedback, mobile layout",
+      "PASS: Part 4 automatic finish, full logs, Gemini audio assessment, mobile layout",
     );
     console.log(
       JSON.stringify({

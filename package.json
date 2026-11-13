@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "node scripts/launch-local.mjs",
+    "stop": "node scripts/launch-local.mjs --stop",
+    "test:launcher": "tsx scripts/test-local-launcher.ts",
     "dev": "concurrently -k \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "tsx watch apps/local-server/index.ts",
     "dev:web": "vite --host 127.0.0.1 --config apps/web/vite.config.ts",

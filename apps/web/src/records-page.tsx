@@ -8,6 +8,7 @@ import type {
 import { Icon, parts } from "./ui";
 import { SiteHeader } from "./site-header";
 import { errorMessage } from "./errors";
+import { AssessmentPanel } from "./assessment-panel";
 import "./records.css";
 
 const headers = { "X-PET-Records": "1" };
@@ -102,9 +103,11 @@ export function RecordsPage({ id }: { id?: string }) {
     [filter, setFilter] = useState("all"),
     [selectedPart, setSelectedPart] = useState(0);
   const [format, setFormat] = useState<ExportFormat>("original");
-  const [playing, setPlaying] = useState<{ id: string; url: string } | null>(
-    null,
-  );
+  const [playing, setPlaying] = useState<{
+    id: string;
+    url: string;
+    startMs?: number;
+  } | null>(null);
   const replayRequest = useRef<AbortController | null>(null);
   useEffect(
     () => () => {
@@ -152,7 +155,7 @@ export function RecordsPage({ id }: { id?: string }) {
       setBusy("");
     }
   }
-  async function replay(asset: RecordAsset) {
+  async function replay(asset: RecordAsset, startMs?: number) {
     replayRequest.current?.abort();
     const controller = new AbortController();
     replayRequest.current = controller;
@@ -163,7 +166,7 @@ export function RecordsPage({ id }: { id?: string }) {
         await response(fileUrl(id!, asset), controller.signal)
       ).blob();
       if (!controller.signal.aborted)
-        setPlaying({ id: asset.id, url: URL.createObjectURL(blob) });
+        setPlaying({ id: asset.id, url: URL.createObjectURL(blob), startMs });
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message);
     }
@@ -266,8 +269,7 @@ export function RecordsPage({ id }: { id?: string }) {
               </button>
             </div>
             <p>
-              包含{audioCount ? "录音、" : ""}
-              对话文本、题图和评分说明。下载到本机后，可自行交给模型或 agent。
+              导出包含{audioCount ? "录音、" : ""}对话文本、题图和评分说明。
             </p>
             {detail.incompleteRecordingCount > 0 && (
               <p className="record-notice">
@@ -276,6 +278,20 @@ export function RecordsPage({ id }: { id?: string }) {
               </p>
             )}
           </section>
+          <AssessmentPanel
+            sessionId={id}
+            revision={detail.revision}
+            onEvidence={(ref) => {
+              setSelectedPart(0);
+              const asset = detail.assets.find((a) => a.id === ref.assetId);
+              if (asset) void replay(asset, ref.startMs ?? 0);
+              requestAnimationFrame(() =>
+                document
+                  .getElementById(`record-entry-${ref.turnId}`)
+                  ?.scrollIntoView({ behavior: "smooth", block: "center" }),
+              );
+            }}
+          />
           <nav className="record-part-tabs" aria-label="按考试部分查看">
             <button
               className={selectedPart === 0 ? "selected" : ""}
@@ -324,6 +340,7 @@ export function RecordsPage({ id }: { id?: string }) {
                   .map((entry) => (
                     <article
                       key={entry.id}
+                      id={`record-entry-${entry.id}`}
                       className={`record-entry ${entry.role}`}
                     >
                       <div className="record-entry-heading">
@@ -412,6 +429,11 @@ export function RecordsPage({ id }: { id?: string }) {
                                 key={assetId}
                                 controls
                                 src={playing.url}
+                                onLoadedMetadata={(e) => {
+                                  if (playing.startMs !== undefined)
+                                    e.currentTarget.currentTime =
+                                      playing.startMs / 1000;
+                                }}
                                 aria-label={`${roles[entry.role]} Part ${entry.part} 片段 ${index + 1} 回听`}
                               />
                             )}

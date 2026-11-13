@@ -28,7 +28,7 @@ export function createApp(service: Service) {
   app.use(express.json({ limit: "1mb" }));
   app.use("/api/library", libraryRoutes(service));
   const records = new PracticeRecords(service);
-  // This local, read-only library also covers old sessions whose browser token was lost.
+  // This local library also covers old sessions whose browser token was lost.
   // A custom header prevents cross-origin forms, images and navigations from reading it.
   app.use("/api/records", (req, res, next) => {
     if (
@@ -48,6 +48,15 @@ export function createApp(service: Service) {
   app.get("/api/records", (_req, res) => res.json(records.list()));
   app.get("/api/records/:id", (req, res) =>
     res.json(records.detail(req.params.id)),
+  );
+  app.get("/api/records/:id/assessment", (req, res) =>
+    res.json(service.assessments.view(req.params.id)),
+  );
+  app.post("/api/records/:id/assessment", async (req, res) =>
+    res.json(await service.assessments.generate(req.params.id)),
+  );
+  app.post("/api/records/:id/review", async (req, res) =>
+    res.json(await service.assessments.generateReview(req.params.id)),
   );
   app.get("/api/records/:id/transcript", (req, res) => {
     const detail = records.detail(req.params.id);
@@ -294,6 +303,20 @@ export function createApp(service: Service) {
       res: express.Response,
       _next: express.NextFunction,
     ) => {
+      if (/^\/api\/records\/[^/]+\/(assessment|review)$/.test(_req.path))
+        console.error(
+          JSON.stringify({
+            time: new Date().toISOString(),
+            path: _req.path,
+            error:
+              err instanceof DomainError || err instanceof ProviderError
+                ? err.code
+                : "INTERNAL_ERROR",
+            ...(err instanceof ProviderError && err.diagnostics
+              ? { diagnostics: err.diagnostics }
+              : {}),
+          }),
+        );
       res
         .status(
           err instanceof DomainError

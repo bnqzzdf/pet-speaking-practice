@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import {
   requestJson,
+  ProviderError,
   generateFeedback,
   transcribeAudio,
   type Fetcher,
@@ -110,6 +111,41 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 const awaitDigest = (data: Buffer) =>
   createHash("sha256").update(data).digest("hex");
+
+test("structured response diagnostics identify invalid fields without recording learner text or keys", async () => {
+  const secret = "private-learner-text";
+  await assert.rejects(
+    requestJson(
+      { id: "openai", model: "fixture", key: "private-api-key" },
+      "fixture",
+      {},
+      z.object({ answers: z.array(z.object({ quote: z.number() })) }),
+      async () =>
+        json({
+          status: "completed",
+          output: [
+            {
+              content: [
+                {
+                  type: "output_text",
+                  text: JSON.stringify({ answers: [{ quote: secret }] }),
+                },
+              ],
+            },
+          ],
+        }),
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof ProviderError);
+      assert.equal(error.code, "PROVIDER_INVALID_OUTPUT");
+      assert.equal(error.diagnostics?.stage, "schema");
+      assert.equal(error.diagnostics?.issues, "answers.0.quote:invalid_type");
+      assert.ok(!JSON.stringify(error.diagnostics).includes(secret));
+      assert.ok(!JSON.stringify(error.diagnostics).includes("private-api-key"));
+      return true;
+    },
+  );
+});
 
 test("three providers use distinct official endpoints and enforce completion contracts", async () => {
   const schema = z.object({ ok: z.literal(true) }).strict();

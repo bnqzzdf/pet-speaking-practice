@@ -11,15 +11,149 @@ import { pcmWav } from "../packages/ai-adapters/gemini-audio.ts";
 
 const output = "output/records-browser";
 mkdirSync(output, { recursive: true });
-const service = new Service(
+const settings = new ProviderSettingsStore(".local", {}, false);
+settings.update({
+  enabled: true,
+  adultOrSyntheticOnly: true,
+  selectedProvider: "gemini",
+  keys: { gemini: "fixture" },
+  voice: { enabled: false, live: false },
+  transcription: { enabled: true, provider: "gemini" },
+});
+let assessmentCalls = 0;
+let reviewCalls = 0;
+const service: Service = new Service(
   ":memory:",
-  new ProviderSettingsStore(".local", {}, false),
-  async () => {
-    throw Error("External providers forbidden in records test");
+  settings,
+  async (url, init): Promise<Response> => {
+    if (!String(url).endsWith(":generateContent"))
+      throw Error("Unexpected provider call");
+    const body = JSON.parse(init!.body as string);
+    const input = JSON.parse(body.contents[0].parts[0].text);
+    if (input.assessment) {
+      reviewCalls++;
+      if (
+        body.contents[0].parts.some((p: any) =>
+          p.inlineData?.mimeType.startsWith("audio/"),
+        )
+      )
+        throw Error("Review must reuse assessment without re-uploading audio");
+      const review = {
+        summary:
+          "你已经说清楚了人物在做什么。这次把观察按顺序连起来，用自己的话回答，不要背诵参考答案。",
+        priorities: [
+          {
+            dimension: "discourseManagement",
+            title: "把观察按顺序连起来",
+            reason: "你说出了人物、动作和感受，可以再把它们说得更连贯。",
+            action:
+              "用 1 分钟重说，先介绍画面，再说动作，最后说感受，录一次再听。",
+            turnIds: [s.turnId],
+          },
+        ],
+        answers: [
+          {
+            turnId: s.turnId,
+            strength: "你用现在进行时正确描述了踢球的动作。",
+            improvedAnswer:
+              "In this picture, I can see children playing football outside. They look happy.",
+            referenceAnswer:
+              "In this picture, I can see some children. They are playing football outside. They look happy.",
+            whyBetter: "把活动和地点放在一起，听的人更容易跟上你的描述。",
+            corrections: [
+              {
+                quote: "They are outside and they look happy.",
+                better: "They are playing football outside. They look happy.",
+                reason: "把地点接在动作后面，再单独说感受。",
+              },
+            ],
+            phrases: [
+              { english: "In this picture", chinese: "在这张图中" },
+              { english: "They look happy", chinese: "他们看起来很开心" },
+            ],
+            retryTask:
+              "合上参考回答，用 1 分钟按“人物—动作和地点—感受”的顺序重新描述这张图。",
+            selfCheck: [
+              "有没有介绍人物和动作？",
+              "有没有说明地点？",
+              "有没有用自己的话说？",
+            ],
+          },
+        ],
+      };
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: { parts: [{ text: JSON.stringify(review) }] },
+            },
+          ],
+        }),
+      );
+    }
+    assessmentCalls++;
+    if (
+      body.contents[0].parts.filter(
+        (p: any) => p.inlineData?.mimeType === "audio/wav",
+      ).length !== 2
+    )
+      throw Error("Assessment must send both candidate recordings");
+    const ref = {
+      turnId: s.turnId,
+      quote: "I can see children playing football.",
+      assetId: null,
+      startMs: null,
+      endMs: null,
+    };
+    const scored = {
+      score: 3,
+      reason: "动作描述清楚，可补充更多细节。",
+      evidence: [ref],
+    };
+    const report = {
+      summary: "能够清楚描述图片中的活动。",
+      nextPracticeTarget: "下次增加一个描述人物的细节。",
+      dimensions: {
+        grammarVocabulary: scored,
+        discourseManagement: scored,
+        pronunciation: {
+          score: 3.5,
+          reason: "主要词语可辨。",
+          evidence: [
+            {
+              turnId: s.turnId,
+              quote: "",
+              assetId: `recording:${ids[0]}`,
+              startMs: 100,
+              endMs: 500,
+            },
+          ],
+        },
+        interactiveCommunication: {
+          score: null,
+          reason: "本次为看图独白，无搭档互动。",
+          evidence: [],
+        },
+      },
+    };
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: { parts: [{ text: JSON.stringify(report) }] },
+          },
+        ],
+      }),
+    );
   },
 );
 const wav = pcmWav(Buffer.alloc(32000), 16000);
-const created = service.create("SET-00", "test", "single", 2, "A"),
+const created = service.create("SET-00", "test", "single", 2, "A", false, {
+    providerMode: "api",
+    adultDataConfirmed: true,
+  }),
   s = service.read(created.state.id);
 s.phase = "PROMPT";
 service.save(s);
@@ -111,7 +245,7 @@ const front = await preview({
     proxy: {
       "/api": {
         target: `http://127.0.0.1:${port}`,
-        headers: { host: "127.0.0.1:8787" },
+        headers: { host: "127.0.0.1:8787", origin: "http://127.0.0.1:5173" },
       },
     },
   },
@@ -143,6 +277,53 @@ try {
     page.getByRole("button", { name: "导出评分材料", exact: true }),
   ).toBeVisible();
   await expect(page.locator(".record-entry.candidate")).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: "直接评分", exact: true }),
+  ).toBeEnabled();
+  expect(assessmentCalls).toBe(0);
+  await page.getByRole("button", { name: "直接评分", exact: true }).click();
+  await expect(
+    page.getByText("能够清楚描述图片中的活动。", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("3.5 / 5", { exact: true })).toBeVisible();
+  await expect(page.getByText("未评", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "回听依据", exact: false }).click();
+  await expect(page.locator(".record-entry.candidate audio")).toBeVisible();
+  await expect
+    .poll(() =>
+      page
+        .locator(".record-entry.candidate audio")
+        .evaluate((node) => (node as HTMLAudioElement).currentTime),
+    )
+    .toBeCloseTo(0.1, 1);
+  expect(assessmentCalls).toBe(1);
+  expect(reviewCalls).toBe(0);
+  await page.getByRole("button", { name: "生成复习建议", exact: true }).click();
+  const review = page.getByRole("region", { name: "复习与提高", exact: true });
+  await expect(
+    review.getByText("你用现在进行时正确描述了踢球的动作。", { exact: true }),
+  ).toBeVisible();
+  await expect(review.locator("blockquote")).toHaveText(s.turns[0].text);
+  await expect(
+    review.getByRole("heading", { name: "参考回答", exact: true }),
+  ).toBeVisible();
+  await expect(
+    review.getByRole("heading", { name: "合上答案再说一次", exact: true }),
+  ).toBeVisible();
+  expect(reviewCalls).toBe(1);
+  const reviewDownload = page.waitForEvent("download");
+  await review.getByRole("button", { name: "下载复习单", exact: true }).click();
+  await (await reviewDownload).saveAs(`${output}/review.md`);
+  const reviewText = readFileSync(`${output}/review.md`, "utf8");
+  if (
+    !reviewText.includes(s.turns[0].text) ||
+    !reviewText.includes("### 参考回答") ||
+    !reviewText.includes("- [ ] 有没有用自己的话说？")
+  )
+    throw Error(
+      "Review download must retain original, reference answer and retry checks",
+    );
+  await review.screenshot({ path: `${output}/review.png` });
   await page.getByText("查看原题图片", { exact: true }).click();
   await expect(page.getByAltText("Part 2 原题图片")).toBeVisible();
   await page
@@ -189,12 +370,19 @@ try {
     path: `${output}/detail-mobile.png`,
     fullPage: true,
   });
+  await review.screenshot({ path: `${output}/review-mobile.png` });
   if (
     await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
   )
     throw Error("Mobile horizontal overflow");
   await page.reload();
   await expect(candidate).toBeVisible();
+  await expect(page.getByText("3.5 / 5", { exact: true })).toBeVisible();
+  expect(assessmentCalls).toBe(1);
+  await expect(
+    review.getByRole("button", { name: "下载复习单", exact: true }),
+  ).toBeVisible();
+  expect(reviewCalls).toBe(1);
   await page.getByRole("link", { name: "全部练习记录", exact: false }).click();
   await expect(page.locator(".record-card")).toHaveCount(3);
   await page.locator(`.record-card[href="#/records/${pair.id}"]`).click();
@@ -224,7 +412,7 @@ try {
   await expect(page.locator(".record-card")).toHaveCount(3);
   if (errors.length) throw Error(errors.join("\n"));
   console.log(
-    "PASS: library filters, persistent detail route, picture, inline playback, original audio download, WAV assessment ZIP, Markdown, mobile layout and practice navigation; no real API calls.",
+    "PASS: direct audio assessment, personalized review examples and drills, review download and persistence, saved scores after reload, timestamp replay, library filters, persistent detail route, picture, inline playback, original audio download, WAV assessment ZIP, Markdown, mobile layout and practice navigation; no real API calls.",
   );
 } catch (e) {
   await page.screenshot({ path: `${output}/failure.png`, fullPage: true });

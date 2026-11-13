@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { request as httpRequest } from "node:http";
 import { spawnSync } from "node:child_process";
+import { crc32 } from "node:zlib";
 import ffmpeg from "@ffmpeg-installer/ffmpeg";
 import { Service } from "../apps/local-server/service.ts";
 import { ProviderSettingsStore } from "../apps/local-server/provider-settings.ts";
@@ -15,7 +16,7 @@ import { PracticeRecords } from "../apps/local-server/records.ts";
 import { pcmWav } from "../packages/ai-adapters/gemini-audio.ts";
 import type { LibraryQuestion } from "../packages/api-contracts/library.ts";
 
-const png = (color = "green") => {
+const png = (color = "green", pixelFormat = "rgb24") => {
   const output = spawnSync(
     ffmpeg.path,
     [
@@ -31,6 +32,8 @@ const png = (color = "green") => {
       "image2pipe",
       "-vcodec",
       "png",
+      "-pix_fmt",
+      pixelFormat,
       "pipe:1",
     ],
     { windowsHide: true },
@@ -39,6 +42,34 @@ const png = (color = "green") => {
   return output.stdout;
 };
 const picture = png();
+// A valid single-frame APNG, as produced by some image editors even for stills.
+function singleFrameApng() {
+  const still = png("green", "rgba");
+  const chunk = (type: string, data: Buffer) => {
+    const bytes = Buffer.alloc(data.length + 12);
+    bytes.writeUInt32BE(data.length);
+    bytes.write(type, 4);
+    data.copy(bytes, 8);
+    bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4);
+    return bytes;
+  };
+  const animation = Buffer.alloc(8);
+  animation.writeUInt32BE(1); // One frame, infinite loop.
+  const frame = Buffer.alloc(26);
+  frame.writeUInt32BE(still.readUInt32BE(16), 4);
+  frame.writeUInt32BE(still.readUInt32BE(20), 8);
+  frame.writeUInt16BE(1, 20);
+  frame.writeUInt16BE(10, 22);
+  let imageOffset = 8;
+  while (still.toString("ascii", imageOffset + 4, imageOffset + 8) !== "IDAT")
+    imageOffset += still.readUInt32BE(imageOffset) + 12;
+  return Buffer.concat([
+    still.subarray(0, imageOffset),
+    chunk("acTL", animation),
+    chunk("fcTL", frame),
+    still.subarray(imageOffset),
+  ]);
+}
 const wav = pcmWav(Buffer.alloc(16000), 16000);
 const response = () =>
   new Response(
@@ -108,6 +139,31 @@ test("library uploads decode real bytes, reject spoofed/oversized data and dedup
     assert.throws(
       () => f.service.library.upload(Buffer.alloc(10 * 1024 * 1024 + 1)),
       /IMAGE_SIZE_LIMIT/,
+    );
+    assert.equal(f.calls(), 0);
+  } finally {
+    f.service.db.close();
+  }
+});
+
+test("library uploads accept single-frame APNG photos and preserve their original bytes", () => {
+  const f = fixture();
+  try {
+    const data = singleFrameApng();
+    const preview = f.service.library.upload(data, false);
+    assert.equal(preview.mime, "image/png");
+    assert.equal(preview.width, 320);
+    assert.equal(preview.height, 240);
+    assert.throws(
+      () => f.service.library.asset(preview.id),
+      /ASSET_UNAVAILABLE/,
+    );
+    const uploaded = f.service.library.upload(data);
+    assert.deepEqual(uploaded, preview);
+    assert.equal(f.service.library.upload(data).id, uploaded.id);
+    assert.deepEqual(
+      Buffer.from(f.service.library.asset(uploaded.id).data),
+      data,
     );
     assert.equal(f.calls(), 0);
   } finally {

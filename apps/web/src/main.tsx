@@ -4,7 +4,7 @@ import "./style.css";
 import { Icon, VersionNote, parts } from "./ui";
 import { SiteHeader } from "./site-header";
 import { ProviderSettingsDialog, providerNames } from "./provider-settings";
-import { FeedbackPanel } from "./feedback-panel";
+import { AssessmentPanel } from "./assessment-panel";
 import { errorMessage } from "./errors";
 import { AudioEngine } from "./audio/engine";
 import { VoiceGate } from "./audio/voice-gate";
@@ -1586,7 +1586,13 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
                 </div>
                 <div>
                   <dt>评分</dt>
-                  <dd className="unavailable">不提供</dd>
+                  <dd>
+                    {demo
+                      ? "文字演示不评分"
+                      : s.provider?.mode === "api"
+                        ? "可直接评分"
+                        : "未启用 API"}
+                  </dd>
                 </div>
               </dl>
               {!s.completion.allSelectedQuestionsAnswered && (
@@ -1608,7 +1614,7 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
                   location.hash = `/records/${s.id}`;
                 }}
               >
-                查看记录与导出录音
+                查看记录与评分
               </button>
             </section>
           ) : (
@@ -1871,11 +1877,7 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
             </section>
           )}
           {finished && s.provider?.mode === "api" && !demo && (
-            <FeedbackPanel
-              sessionId={s.id}
-              revision={s.revision}
-              request={api}
-            />
+            <AssessmentPanel sessionId={s.id} revision={s.revision} />
           )}
           {(finished || assisted || demo) && (
             <section className="conversation-log">
