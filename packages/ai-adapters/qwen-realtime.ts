@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
-import type { RealtimeSettings } from "../api-contracts/providers.ts";
-import { ProviderError } from "./providers.ts";
+import type {
+  ProviderModelOption,
+  RealtimeSettings,
+} from "../api-contracts/providers.ts";
+import {
+  boundedFetch,
+  ProviderError,
+  SAFE_MODEL_ID,
+  type Fetcher,
+} from "./providers.ts";
 import { pcmWav } from "./gemini-audio.ts";
 
 /** Accept the user's HTTP base URL, but never send a key to an arbitrary host. */
@@ -31,6 +39,15 @@ export function qwenRealtimeUrl(endpoint: string, model: string) {
   url.protocol = "wss:";
   url.pathname = "/api-ws/v1/realtime";
   url.searchParams.set("model", model);
+  return url.toString();
+}
+
+/** Derive the allowlisted HTTPS /models discovery URL from a Bailian endpoint. */
+export function qwenModelsUrl(endpoint: string) {
+  const url = new URL(qwenRealtimeUrl(endpoint, "model"));
+  url.protocol = "https:";
+  url.pathname = "/compatible-mode/v1/models";
+  url.search = "";
   return url.toString();
 }
 
@@ -348,4 +365,37 @@ export async function testQwenRealtime(
       }
     });
   });
+}
+
+/** Query available Qwen/Bailian models from the allowlisted compatible-mode endpoint. */
+export async function listQwenModels(
+  key: string,
+  endpoint: string,
+  fetcher: Fetcher = fetch,
+): Promise<ProviderModelOption[]> {
+  const result = await boundedFetch(
+    qwenModelsUrl(endpoint),
+    { method: "GET", headers: { Authorization: `Bearer ${key}` } },
+    fetcher,
+    20_000,
+    1_000_000,
+  );
+  if (!Array.isArray(result.data))
+    throw new ProviderError("PROVIDER_INVALID_OUTPUT");
+  const allSafe: string[] = [];
+  const realtime = new Map<string, ProviderModelOption>();
+  for (const entry of result.data as Array<{ id?: unknown }>) {
+    const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+    if (!SAFE_MODEL_ID.test(id)) continue;
+    allSafe.push(id);
+    if (/realtime|omni/i.test(id) && !realtime.has(id))
+      realtime.set(id, { id, capabilities: ["realtime"] });
+  }
+  const options = realtime.size
+    ? [...realtime.values()]
+    : [...new Set(allSafe)].map((id) => ({
+        id,
+        capabilities: ["realtime"] as ProviderModelOption["capabilities"],
+      }));
+  return options.sort((a, b) => a.id.localeCompare(b.id));
 }

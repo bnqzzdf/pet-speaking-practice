@@ -694,3 +694,117 @@ test("feedback disabled precheck does not spend attempts and changed evidence in
   assert.equal(svc.feedback(s.id).status, "unavailable");
   svc.db.close();
 });
+
+test("listModels discovers capability-tagged models per provider and enforces key and Qwen endpoint allowlist", async () => {
+  const store = new ProviderSettingsStore(".local", {}, false);
+  await assert.rejects(
+    store.listModels("openai", undefined, async () => json({})),
+    /PROVIDER_KEY_REQUIRED/,
+  );
+  await assert.rejects(
+    store.listModels("qwen", undefined, async () => json({})),
+    /QWEN_KEY_REQUIRED/,
+  );
+  store.update({
+    keys: {
+      openai: "sk-openai",
+      deepseek: "sk-deepseek",
+      gemini: "sk-gemini",
+      qwen: "sk-qwen",
+    },
+  });
+  await assert.rejects(
+    store.listModels("qwen", "https://evil.example/compatible-mode/v1", async () =>
+      json({ data: [] }),
+    ),
+    /INVALID_QWEN_ENDPOINT/,
+  );
+
+  const seen: { url: string; auth: string | null; goog: string | null }[] = [];
+  const fetcher: Fetcher = async (url, init) => {
+    const h = new Headers(init?.headers);
+    seen.push({
+      url: String(url),
+      auth: h.get("Authorization"),
+      goog: h.get("x-goog-api-key"),
+    });
+    if (String(url) === "https://api.openai.com/v1/models")
+      return json({
+        data: [
+          { id: "gpt-4o-mini" },
+          { id: "gpt-4o-transcribe" },
+          { id: "gpt-4o-realtime-preview" },
+          { id: "text-embedding-3-small" },
+        ],
+      });
+    if (String(url) === "https://api.deepseek.com/models")
+      return json({
+        data: [{ id: "deepseek-chat" }, { id: "deepseek-reasoner" }],
+      });
+    if (String(url).startsWith("https://generativelanguage.googleapis.com/"))
+      return json({
+        models: [
+          {
+            name: "models/gemini-2.5-flash",
+            displayName: "Gemini 2.5 Flash",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-2.5-flash-preview-tts",
+            displayName: "Gemini 2.5 Flash TTS",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-2.0-flash-live-001",
+            supportedGenerationMethods: ["bidiGenerateContent"],
+          },
+          {
+            name: "models/text-embedding-004",
+            supportedGenerationMethods: ["embedContent"],
+          },
+        ],
+      });
+    if (
+      String(url) ===
+      "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models"
+    )
+      return json({
+        data: [{ id: "qwen-omni-turbo-realtime" }, { id: "qwen-plus" }],
+      });
+    throw Error(`Unexpected URL: ${url}`);
+  };
+
+  assert.deepEqual(await store.listModels("openai", undefined, fetcher), [
+    { id: "gpt-4o-mini", capabilities: ["text"] },
+    { id: "gpt-4o-realtime-preview", capabilities: ["realtime"] },
+    { id: "gpt-4o-transcribe", capabilities: ["transcription"] },
+  ]);
+  assert.deepEqual(await store.listModels("deepseek", undefined, fetcher), [
+    { id: "deepseek-chat", capabilities: ["text"] },
+    { id: "deepseek-reasoner", capabilities: ["text"] },
+  ]);
+  assert.deepEqual(await store.listModels("gemini", undefined, fetcher), [
+    {
+      id: "gemini-2.5-flash",
+      label: "Gemini 2.5 Flash",
+      capabilities: ["text", "transcription"],
+    },
+    {
+      id: "gemini-2.5-flash-preview-tts",
+      label: "Gemini 2.5 Flash TTS",
+      capabilities: ["speech"],
+    },
+    {
+      id: "gemini-2.0-flash-live-001",
+      label: undefined,
+      capabilities: ["realtime"],
+    },
+  ]);
+  assert.deepEqual(await store.listModels("qwen", undefined, fetcher), [
+    { id: "qwen-omni-turbo-realtime", capabilities: ["realtime"] },
+  ]);
+  assert.equal(seen[0].auth, "Bearer sk-openai");
+  assert.equal(seen[1].auth, "Bearer sk-deepseek");
+  assert.equal(seen[2].goog, "sk-gemini");
+  assert.equal(seen[3].auth, "Bearer sk-qwen");
+});

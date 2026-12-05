@@ -105,7 +105,16 @@ export function createApp(service: Service) {
     res.json(service.providers.update(req.body)),
   );
   app.post("/api/provider-settings/test", async (req, res) =>
-    res.json(await service.providers.test(req.body.provider)),
+    res.json(await service.providers.test(req.body.provider, service.fetcher)),
+  );
+  app.post("/api/provider-settings/models", async (req, res) =>
+    res.json(
+      await service.providers.listModels(
+        req.body?.provider,
+        typeof req.body?.endpoint === "string" ? req.body.endpoint : undefined,
+        service.fetcher,
+      ),
+    ),
   );
   app.post("/api/provider-settings/test-realtime", async (_req, res) =>
     res.json(await service.providers.testRealtime()),

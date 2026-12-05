@@ -1,6 +1,12 @@
 import { z } from "zod";
-import type { ProviderId } from "../api-contracts/providers.ts";
+import type {
+  ModelCapability,
+  ProviderId,
+  ProviderModelOption,
+} from "../api-contracts/providers.ts";
 import { partnerSchema, validatePartner, validateEvidence } from "./index.ts";
+
+export const SAFE_MODEL_ID = /^[a-zA-Z0-9._-]{1,120}$/;
 
 export class ProviderError extends Error {
   constructor(
@@ -362,4 +368,112 @@ export async function testProvider(config: TextConfig, fetcher?: Fetcher) {
     fetcher,
   );
   return { ok: true, provider: config.id, model: config.model };
+}
+
+function classifyOpenAiCapabilities(id: string): ModelCapability[] {
+  if (/transcribe|whisper/i.test(id)) return ["transcription"];
+  if (/realtime/i.test(id)) return ["realtime"];
+  if (
+    /^(gpt-|o[1-9]|chatgpt-)/i.test(id) &&
+    !/tts|audio|image|search|diarize|embedding|moderation|instruct/i.test(id)
+  )
+    return ["text"];
+  return [];
+}
+
+function classifyGeminiCapabilities(
+  id: string,
+  methods: string[],
+): ModelCapability[] {
+  if (/tts/i.test(id)) return ["speech"];
+  if (/live/i.test(id) || methods.includes("bidiGenerateContent")) {
+    return methods.includes("generateContent")
+      ? ["realtime", "text"]
+      : ["realtime"];
+  }
+  if (/transcribe/i.test(id)) return ["transcription"];
+  if (methods.includes("generateContent") || /^gemini-/i.test(id))
+    return ["text", "transcription"];
+  return [];
+}
+
+/** Query available model IDs from the configured provider and tag compatible PET capabilities. */
+export async function listProviderModels(
+  config: { id: ProviderId; key: string },
+  fetcher: Fetcher = fetch,
+): Promise<ProviderModelOption[]> {
+  if (config.id === "gemini") {
+    const result = await boundedFetch(
+      "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
+      { method: "GET", headers: { "x-goog-api-key": config.key } },
+      fetcher,
+      20_000,
+      1_500_000,
+    );
+    if (!Array.isArray(result.models))
+      throw new ProviderError("PROVIDER_INVALID_OUTPUT");
+    const items = new Map<string, ProviderModelOption>();
+    for (const entry of result.models as Array<{
+      name?: unknown;
+      displayName?: unknown;
+      supportedGenerationMethods?: unknown;
+    }>) {
+      const rawName = typeof entry?.name === "string" ? entry.name.trim() : "";
+      const id = rawName.replace(/^models\//, "");
+      if (
+        !SAFE_MODEL_ID.test(id) ||
+        /embedding|aqa|imagen|veo|learnlm/i.test(id)
+      )
+        continue;
+      const methods = Array.isArray(entry?.supportedGenerationMethods)
+        ? entry.supportedGenerationMethods.filter(
+            (m): m is string => typeof m === "string",
+          )
+        : [];
+      const capabilities = classifyGeminiCapabilities(id, methods);
+      if (!capabilities.length) continue;
+      const label =
+        typeof entry?.displayName === "string" &&
+        entry.displayName.trim() &&
+        entry.displayName.trim() !== id
+          ? entry.displayName.trim()
+          : undefined;
+      if (!items.has(id)) items.set(id, { id, label, capabilities });
+    }
+    return [...items.values()];
+  }
+
+  const url =
+    config.id === "deepseek"
+      ? "https://api.deepseek.com/models"
+      : "https://api.openai.com/v1/models";
+  const result = await boundedFetch(
+    url,
+    { method: "GET", headers: { Authorization: `Bearer ${config.key}` } },
+    fetcher,
+    20_000,
+    1_500_000,
+  );
+  if (!Array.isArray(result.data))
+    throw new ProviderError("PROVIDER_INVALID_OUTPUT");
+  const allSafe: string[] = [];
+  const items = new Map<string, ProviderModelOption>();
+  for (const entry of result.data as Array<{ id?: unknown }>) {
+    const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+    if (!SAFE_MODEL_ID.test(id)) continue;
+    allSafe.push(id);
+    if (config.id === "deepseek") {
+      if (!items.has(id)) items.set(id, { id, capabilities: ["text"] });
+      continue;
+    }
+    if (/embedding|moderation|dall-e|sora|babbage|davinci/i.test(id)) continue;
+    const capabilities = classifyOpenAiCapabilities(id);
+    if (capabilities.length && !items.has(id))
+      items.set(id, { id, capabilities });
+  }
+  if (!items.size && allSafe.length) {
+    for (const id of allSafe)
+      items.set(id, { id, capabilities: ["text", "transcription"] });
+  }
+  return [...items.values()].sort((a, b) => a.id.localeCompare(b.id));
 }

@@ -52,7 +52,7 @@ export class Service {
   constructor(
     path = ".local/pet.sqlite",
     providers?: ProviderSettingsStore,
-    private fetcher?: Fetcher,
+    readonly fetcher?: Fetcher,
   ) {
     this.providers =
       providers ??

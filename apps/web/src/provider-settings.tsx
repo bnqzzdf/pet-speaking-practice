@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type {
+  CredentialProvider,
+  ModelCapability,
+  ProviderId,
+  ProviderModelOption,
   ProviderSettings,
   ProviderSettingsUpdate,
-  CredentialProvider,
 } from "../../../packages/api-contracts/providers";
 
 export const providerNames: Record<CredentialProvider, string> = {
@@ -11,6 +14,229 @@ export const providerNames: Record<CredentialProvider, string> = {
   gemini: "Gemini",
   qwen: "千问",
 };
+
+interface ChoiceOption {
+  value: string;
+  label: string;
+}
+
+const TEXT_MODEL_PRESETS: Record<ProviderId, ChoiceOption[]> = {
+  gemini: [
+    { value: "gemini-3.8-flash", label: "应用默认（gemini-3.8-flash）" },
+    { value: "gemini-2.5-flash", label: "快速均衡（gemini-2.5-flash）" },
+    { value: "gemini-2.5-pro", label: "高质量分析（gemini-2.5-pro）" },
+  ],
+  openai: [
+    { value: "gpt-6-luna", label: "应用默认（gpt-6-luna）" },
+    { value: "gpt-4o-mini", label: "轻量快速（gpt-4o-mini）" },
+    { value: "gpt-4o", label: "均衡质量（gpt-4o）" },
+    { value: "gpt-4.1-mini", label: "新一代轻量（gpt-4.1-mini）" },
+    { value: "gpt-4.1", label: "新一代标准（gpt-4.1）" },
+  ],
+  deepseek: [
+    { value: "deepseek-flash", label: "应用默认（deepseek-flash）" },
+    { value: "deepseek-chat", label: "标准对话（deepseek-chat）" },
+    { value: "deepseek-reasoner", label: "深度推理（deepseek-reasoner）" },
+  ],
+};
+
+const TRANSCRIPTION_MODEL_PRESETS: Record<"gemini" | "openai", ChoiceOption[]> = {
+  gemini: [
+    { value: "gemini-3.5-transcribe", label: "应用默认（gemini-3.5-transcribe）" },
+    { value: "gemini-2.5-flash", label: "多模态转写（gemini-2.5-flash）" },
+  ],
+  openai: [
+    { value: "gpt-transcribe", label: "应用默认（gpt-transcribe）" },
+    {
+      value: "gpt-4o-mini-transcribe",
+      label: "快速转写（gpt-4o-mini-transcribe）",
+    },
+    { value: "gpt-4o-transcribe", label: "高精度转写（gpt-4o-transcribe）" },
+    { value: "whisper-1", label: "经典 Whisper（whisper-1）" },
+  ],
+};
+
+const SPEECH_MODEL_PRESETS: ChoiceOption[] = [
+  { value: "gemini-3.8-flash-tts", label: "应用默认（gemini-3.8-flash-tts）" },
+  {
+    value: "gemini-2.5-flash-preview-tts",
+    label: "快速朗读（gemini-2.5-flash-preview-tts）",
+  },
+  {
+    value: "gemini-2.5-pro-preview-tts",
+    label: "高质量朗读（gemini-2.5-pro-preview-tts）",
+  },
+];
+
+const REALTIME_MODEL_PRESETS: Record<"gemini" | "qwen", ChoiceOption[]> = {
+  gemini: [
+    { value: "gemini-3.8-live", label: "应用默认（gemini-3.8-live）" },
+    {
+      value: "gemini-2.0-flash-live-001",
+      label: "实时对话（gemini-2.0-flash-live-001）",
+    },
+  ],
+  qwen: [
+    {
+      value: "qwen3.8-omni-flash-realtime",
+      label: "应用默认（qwen3.8-omni-flash-realtime）",
+    },
+    {
+      value: "qwen-omni-turbo-realtime",
+      label: "千问实时（qwen-omni-turbo-realtime）",
+    },
+    { value: "qwen2.5-omni-7b", label: "千问 Omni（qwen2.5-omni-7b）" },
+  ],
+};
+
+const GEMINI_VOICE_PRESETS: ChoiceOption[] = [
+  { value: "Kore", label: "Kore（女声·清晰）" },
+  { value: "Puck", label: "Puck（男声·自然）" },
+  { value: "Aoede", label: "Aoede（女声·温和）" },
+  { value: "Charon", label: "Charon（男声·沉稳）" },
+  { value: "Fenrir", label: "Fenrir（男声·明快）" },
+  { value: "Zephyr", label: "Zephyr（女声·轻快）" },
+  { value: "Leda", label: "Leda（女声·柔和）" },
+  { value: "Orus", label: "Orus（男声·稳重）" },
+];
+
+const QWEN_VOICE_PRESETS: ChoiceOption[] = [
+  { value: "Tina", label: "Tina（女声·自然）" },
+  { value: "Cherry", label: "Cherry（女声·明亮）" },
+  { value: "Ethan", label: "Ethan（男声·温和）" },
+  { value: "Chelsie", label: "Chelsie（女声·轻快）" },
+  { value: "Serena", label: "Serena（女声·舒缓）" },
+];
+
+function SelectOrCustomField({
+  id,
+  label,
+  value,
+  presets,
+  fetched,
+  customOptionLabel = "自定义模型名…",
+  customPlaceholder = "输入完整模型名",
+  maxLength = 120,
+  disabled,
+  fetchButton,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  presets: ChoiceOption[];
+  fetched?: ProviderModelOption[];
+  customOptionLabel?: string;
+  customPlaceholder?: string;
+  maxLength?: number;
+  disabled: boolean;
+  fetchButton?: {
+    loading: boolean;
+    hasSavedKey: boolean;
+    hasFetched: boolean;
+    onClick: () => void;
+  };
+  onChange: (value: string) => void;
+}) {
+  const [customExplicit, setCustomExplicit] = useState(false);
+  const fetchedOptions: ChoiceOption[] = (fetched ?? []).map((m) => ({
+    value: m.id,
+    label: m.label ? `${m.label}（${m.id}）` : m.id,
+  }));
+  const fetchedIds = new Set(fetchedOptions.map((o) => o.value));
+  const remainingPresets = presets.filter((p) => !fetchedIds.has(p.value));
+  const knownValues = new Set([
+    ...fetchedIds,
+    ...remainingPresets.map((p) => p.value),
+  ]);
+  const custom = customExplicit || (!!value && !knownValues.has(value));
+
+  return (
+    <div className="api-field">
+      <div className="field-heading">
+        <label htmlFor={id}>{label}</label>
+        {fetchButton && (
+          <button
+            type="button"
+            className="quiet-button model-fetch-button"
+            disabled={
+              disabled || fetchButton.loading || !fetchButton.hasSavedKey
+            }
+            title={
+              fetchButton.hasSavedKey
+                ? undefined
+                : "请先填写并保存 API Key 后再获取可用模型"
+            }
+            onClick={fetchButton.onClick}
+          >
+            {fetchButton.loading
+              ? "获取中…"
+              : fetchButton.hasFetched
+                ? "刷新列表"
+                : "从 API 获取"}
+          </button>
+        )}
+      </div>
+      <div className="api-field-stack">
+        <select
+          id={custom ? `${id}-preset` : id}
+          aria-label={custom ? `${label}预设` : undefined}
+          value={custom ? "__custom__" : value}
+          disabled={disabled}
+          onChange={(e) => {
+            const next = e.target.value;
+            if (next === "__custom__") {
+              setCustomExplicit(true);
+              return;
+            }
+            setCustomExplicit(false);
+            onChange(next);
+          }}
+        >
+          {fetchedOptions.length > 0 ? (
+            <>
+              <optgroup label="账号可用模型（从 API 获取）">
+                {fetchedOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </optgroup>
+              {remainingPresets.length > 0 && (
+                <optgroup label="常用推荐预设">
+                  {remainingPresets.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </>
+          ) : (
+            remainingPresets.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))
+          )}
+          <option value="__custom__">{customOptionLabel}</option>
+        </select>
+        {custom && (
+          <input
+            id={id}
+            value={value}
+            required
+            disabled={disabled}
+            maxLength={maxLength}
+            spellCheck={false}
+            placeholder={customPlaceholder}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
 export type ApiRequest = (
   path: string,
   body?: unknown,
@@ -35,6 +261,12 @@ export function ProviderSettingsDialog({
     {},
   );
   const [clearKeys, setClearKeys] = useState<CredentialProvider[]>([]);
+  const [fetchedModels, setFetchedModels] = useState<
+    Partial<Record<CredentialProvider, ProviderModelOption[]>>
+  >({});
+  const [fetchingProvider, setFetchingProvider] = useState<
+    CredentialProvider | ""
+  >("");
   const [previewAudio, setPreviewAudio] = useState("");
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<
@@ -105,6 +337,44 @@ export function ProviderSettingsDialog({
     } finally {
       setBusy(false);
     }
+  }
+  async function fetchModels(provider: CredentialProvider) {
+    setFetchingProvider(provider);
+    setError("");
+    setMessage("");
+    try {
+      const list = (await request("/api/provider-settings/models", {
+        provider,
+        ...(provider === "qwen" ? { endpoint: draft.realtime.endpoint } : {}),
+      })) as ProviderModelOption[];
+      setFetchedModels((old) => ({ ...old, [provider]: list }));
+      setMessage(
+        list.length
+          ? `已从 ${providerNames[provider]} 获取 ${list.length} 个可用模型。`
+          : `${providerNames[provider]} 未返回适用模型，可继续使用预设或自定义输入。`,
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setFetchingProvider("");
+    }
+  }
+  function modelsFor(
+    provider: CredentialProvider,
+    capability: ModelCapability,
+  ): ProviderModelOption[] | undefined {
+    const all = fetchedModels[provider];
+    if (!all) return undefined;
+    const filtered = all.filter((m) => m.capabilities.includes(capability));
+    return filtered.length ? filtered : all;
+  }
+  function fetchProps(provider: CredentialProvider) {
+    return {
+      loading: fetchingProvider === provider,
+      hasSavedKey: saved.hasKey[provider],
+      hasFetched: !!fetchedModels[provider],
+      onClick: () => void fetchModels(provider),
+    };
   }
   async function test() {
     setBusy(true);
@@ -343,24 +613,36 @@ export function ProviderSettingsDialog({
                     500,
                   )}
                   <div className="settings-field-grid">
-                    {inputField(
-                      "qwen-model",
-                      "实时模型",
-                      draft.realtime.model,
-                      (value) =>
+                    <SelectOrCustomField
+                      key="qwen-model"
+                      id="qwen-model"
+                      label="实时模型"
+                      value={draft.realtime.model}
+                      presets={REALTIME_MODEL_PRESETS.qwen}
+                      fetched={modelsFor("qwen", "realtime")}
+                      disabled={busy || fetchingProvider === "qwen"}
+                      fetchButton={fetchProps("qwen")}
+                      onChange={(value) =>
                         change({
                           realtime: { ...draft.realtime, model: value },
-                        }),
-                    )}
-                    {inputField(
-                      "qwen-voice",
-                      "搭档音色",
-                      draft.realtime.voice,
-                      (value) =>
+                        })
+                      }
+                    />
+                    <SelectOrCustomField
+                      key="qwen-voice"
+                      id="qwen-voice"
+                      label="搭档音色"
+                      value={draft.realtime.voice}
+                      presets={QWEN_VOICE_PRESETS}
+                      customOptionLabel="自定义音色名…"
+                      customPlaceholder="输入完整音色名"
+                      disabled={busy}
+                      onChange={(value) =>
                         change({
                           realtime: { ...draft.realtime, voice: value },
-                        }),
-                    )}
+                        })
+                      }
+                    />
                   </div>
                   <p className="settings-note">
                     千问用于 Part 3 实时讨论。其他环节使用各自设置的服务。
@@ -388,20 +670,32 @@ export function ProviderSettingsDialog({
               ) : (
                 <>
                   {keyField("gemini")}
-                  {inputField(
-                    "voice-liveModel",
-                    "实时模型",
-                    draft.voice.liveModel,
-                    (value) =>
-                      change({ voice: { ...draft.voice, liveModel: value } }),
-                  )}
-                  {inputField(
-                    "voice-partner",
-                    "搭档音色",
-                    draft.voice.partner,
-                    (value) =>
-                      change({ voice: { ...draft.voice, partner: value } }),
-                  )}
+                  <SelectOrCustomField
+                    key="voice-liveModel"
+                    id="voice-liveModel"
+                    label="实时模型"
+                    value={draft.voice.liveModel}
+                    presets={REALTIME_MODEL_PRESETS.gemini}
+                    fetched={modelsFor("gemini", "realtime")}
+                    disabled={busy || fetchingProvider === "gemini"}
+                    fetchButton={fetchProps("gemini")}
+                    onChange={(value) =>
+                      change({ voice: { ...draft.voice, liveModel: value } })
+                    }
+                  />
+                  <SelectOrCustomField
+                    key="voice-partner"
+                    id="voice-partner"
+                    label="搭档音色"
+                    value={draft.voice.partner}
+                    presets={GEMINI_VOICE_PRESETS}
+                    customOptionLabel="自定义音色名…"
+                    customPlaceholder="输入完整音色名"
+                    disabled={busy}
+                    onChange={(value) =>
+                      change({ voice: { ...draft.voice, partner: value } })
+                    }
+                  />
                   {selected !== "gemini" && (
                     <p className="settings-note">
                       Gemini 实时讨论需在“文字与反馈”中选择
@@ -428,19 +722,32 @@ export function ProviderSettingsDialog({
                 启用 Gemini 考官自然语音
               </label>
               {keyField("gemini")}
-              {inputField(
-                "voice-model",
-                "朗读模型",
-                draft.voice.model,
-                (value) => change({ voice: { ...draft.voice, model: value } }),
-              )}
-              {inputField(
-                "voice-examiner",
-                "考官音色",
-                draft.voice.examiner,
-                (value) =>
-                  change({ voice: { ...draft.voice, examiner: value } }),
-              )}
+              <SelectOrCustomField
+                key="voice-model"
+                id="voice-model"
+                label="朗读模型"
+                value={draft.voice.model}
+                presets={SPEECH_MODEL_PRESETS}
+                fetched={modelsFor("gemini", "speech")}
+                disabled={busy || fetchingProvider === "gemini"}
+                fetchButton={fetchProps("gemini")}
+                onChange={(value) =>
+                  change({ voice: { ...draft.voice, model: value } })
+                }
+              />
+              <SelectOrCustomField
+                key="voice-examiner"
+                id="voice-examiner"
+                label="考官音色"
+                value={draft.voice.examiner}
+                presets={GEMINI_VOICE_PRESETS}
+                customOptionLabel="自定义音色名…"
+                customPlaceholder="输入完整音色名"
+                disabled={busy}
+                onChange={(value) =>
+                  change({ voice: { ...draft.voice, examiner: value } })
+                }
+              />
               <p className="settings-note">
                 用于考官固定台词和题库语音预生成。搭档音色在“实时搭档”中设置。
               </p>
@@ -494,15 +801,28 @@ export function ProviderSettingsDialog({
                 </select>
               </div>
               {keyField(draft.transcription.provider)}
-              {inputField(
-                "transcription-model",
-                "转写模型",
-                draft.transcription.model,
-                (value) =>
+              <SelectOrCustomField
+                key={`transcription-model-${draft.transcription.provider}`}
+                id="transcription-model"
+                label="转写模型"
+                value={draft.transcription.model}
+                presets={
+                  TRANSCRIPTION_MODEL_PRESETS[draft.transcription.provider]
+                }
+                fetched={modelsFor(
+                  draft.transcription.provider,
+                  "transcription",
+                )}
+                disabled={
+                  busy || fetchingProvider === draft.transcription.provider
+                }
+                fetchButton={fetchProps(draft.transcription.provider)}
+                onChange={(value) =>
                   change({
                     transcription: { ...draft.transcription, model: value },
-                  }),
-              )}
+                  })
+                }
+              />
               <p className="settings-note">
                 将录音转成文字，保留考生原话；同一服务共用密钥。
               </p>
@@ -527,13 +847,19 @@ export function ProviderSettingsDialog({
                 </div>
               </fieldset>
               {keyField(selected)}
-              {inputField(
-                "provider-model",
-                "文字模型",
-                draft.models[selected],
-                (value) =>
-                  change({ models: { ...draft.models, [selected]: value } }),
-              )}
+              <SelectOrCustomField
+                key={`provider-model-${selected}`}
+                id="provider-model"
+                label="文字模型"
+                value={draft.models[selected]}
+                presets={TEXT_MODEL_PRESETS[selected]}
+                fetched={modelsFor(selected, "text")}
+                disabled={busy || fetchingProvider === selected}
+                fetchButton={fetchProps(selected)}
+                onChange={(value) =>
+                  change({ models: { ...draft.models, [selected]: value } })
+                }
+              />
               <div className="settings-test-row">
                 <button
                   type="button"

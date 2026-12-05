@@ -15,6 +15,12 @@ export const DEFAULT_REALTIME: RealtimeSettings = {
 };
 export type KeySource = "env" | "dpapi" | "memory" | "none";
 export type TranscriptionProvider = "openai" | "gemini";
+export type ModelCapability = "text" | "transcription" | "speech" | "realtime";
+export interface ProviderModelOption {
+  id: string;
+  label?: string;
+  capabilities: ModelCapability[];
+}
 export interface VoiceSettings {
   enabled: boolean;
   model: string;

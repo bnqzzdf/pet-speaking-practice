@@ -3,9 +3,16 @@ import {
   DEFAULT_REALTIME,
 } from "../../packages/api-contracts/providers.ts";
 import {
+  listQwenModels,
   qwenRealtimeUrl,
   testQwenRealtime,
 } from "../../packages/ai-adapters/qwen-realtime.ts";
+import {
+  listProviderModels,
+  ProviderError,
+  testProvider,
+  type Fetcher,
+} from "../../packages/ai-adapters/providers.ts";
 import type {
   CredentialProvider,
   RealtimeSettings,
@@ -25,11 +32,6 @@ import type {
   ProviderSettingsUpdate,
   LockedProvider,
 } from "../../packages/api-contracts/providers.ts";
-import {
-  ProviderError,
-  testProvider,
-  type Fetcher,
-} from "../../packages/ai-adapters/providers.ts";
 
 const ids = ["openai", "deepseek", "gemini"] as const;
 const credentialIds = [...ids, "qwen"] as const;
@@ -424,5 +426,25 @@ export class ProviderSettingsStore {
     const key = this.key(id);
     if (!key) throw new ProviderError("PROVIDER_KEY_REQUIRED");
     return testProvider({ id, model: this.settings.models[id], key }, fetcher);
+  }
+  async listModels(
+    id: CredentialProvider,
+    endpoint?: string,
+    fetcher?: Fetcher,
+  ) {
+    if (!credentialIds.includes(id))
+      throw new ProviderError("INVALID_PROVIDER");
+    const key = this.key(id);
+    if (!key)
+      throw new ProviderError(
+        id === "qwen" ? "QWEN_KEY_REQUIRED" : "PROVIDER_KEY_REQUIRED",
+      );
+    if (id === "qwen")
+      return listQwenModels(
+        key,
+        endpoint?.trim() || this.settings.realtime.endpoint,
+        fetcher,
+      );
+    return listProviderModels({ id, key }, fetcher);
   }
 }
