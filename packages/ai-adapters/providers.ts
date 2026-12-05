@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type {
+  GeminiThinkingLevel,
   ModelCapability,
   ProviderId,
   ProviderModelOption,
@@ -22,6 +23,7 @@ export interface TextConfig {
   id: ProviderId;
   model: string;
   key: string;
+  thinkingLevel?: GeminiThinkingLevel;
 }
 export interface InlineMedia {
   id: string;
@@ -136,6 +138,9 @@ export async function requestJson(
           text: { mimeType: "APPLICATION_JSON", schema: jsonSchema },
         },
         maxOutputTokens: outputTokens,
+        ...(config.thinkingLevel && {
+          thinkingConfig: { thinkingLevel: config.thinkingLevel.toUpperCase() },
+        }),
       },
     };
   }
@@ -385,16 +390,20 @@ function classifyGeminiCapabilities(
   id: string,
   methods: string[],
 ): ModelCapability[] {
-  if (/tts/i.test(id)) return ["speech"];
-  if (/live/i.test(id) || methods.includes("bidiGenerateContent")) {
-    return methods.includes("generateContent")
-      ? ["realtime", "text"]
+  const streaming =
+    methods.includes("bidigeneratecontent") || /-live(?:-|$)/i.test(id);
+  if (streaming)
+    return /transcribe|translate|tts|extended-thinking/i.test(id)
+      ? []
       : ["realtime"];
-  }
-  if (/transcribe/i.test(id)) return ["transcription"];
-  if (methods.includes("generateContent") || /^gemini-/i.test(id))
-    return ["text", "transcription"];
-  return [];
+  if (/-tts(?:-|$)/i.test(id)) return ["speech"];
+  if (/-transcribe(?:-|$)/i.test(id)) return ["transcription"];
+  if (
+    !methods.includes("generatecontent") ||
+    /image|robotics|computer-use/i.test(id)
+  )
+    return [];
+  return ["text"];
 }
 
 /** Query available model IDs from the configured provider and tag compatible PET capabilities. */
@@ -403,44 +412,61 @@ export async function listProviderModels(
   fetcher: Fetcher = fetch,
 ): Promise<ProviderModelOption[]> {
   if (config.id === "gemini") {
-    const result = await boundedFetch(
+    const url = new URL(
       "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
-      { method: "GET", headers: { "x-goog-api-key": config.key } },
-      fetcher,
-      20_000,
-      1_500_000,
     );
-    if (!Array.isArray(result.models))
-      throw new ProviderError("PROVIDER_INVALID_OUTPUT");
     const items = new Map<string, ProviderModelOption>();
-    for (const entry of result.models as Array<{
-      name?: unknown;
-      displayName?: unknown;
-      supportedGenerationMethods?: unknown;
-    }>) {
-      const rawName = typeof entry?.name === "string" ? entry.name.trim() : "";
-      const id = rawName.replace(/^models\//, "");
-      if (
-        !SAFE_MODEL_ID.test(id) ||
-        /embedding|aqa|imagen|veo|learnlm/i.test(id)
-      )
-        continue;
-      const methods = Array.isArray(entry?.supportedGenerationMethods)
-        ? entry.supportedGenerationMethods.filter(
-            (m): m is string => typeof m === "string",
-          )
-        : [];
-      const capabilities = classifyGeminiCapabilities(id, methods);
-      if (!capabilities.length) continue;
-      const label =
-        typeof entry?.displayName === "string" &&
-        entry.displayName.trim() &&
-        entry.displayName.trim() !== id
-          ? entry.displayName.trim()
-          : undefined;
-      if (!items.has(id)) items.set(id, { id, label, capabilities });
+    const seenTokens = new Set<string>();
+    const deadline = performance.now() + 20_000;
+    while (true) {
+      const timeLeft = Math.floor(deadline - performance.now());
+      if (timeLeft < 1) throw new ProviderError("PROVIDER_UNAVAILABLE", true);
+      const result = await boundedFetch(
+        url.toString(),
+        { method: "GET", headers: { "x-goog-api-key": config.key } },
+        fetcher,
+        timeLeft,
+        1_500_000,
+      );
+      if (!Array.isArray(result.models) && result.models !== undefined)
+        throw new ProviderError("PROVIDER_INVALID_OUTPUT");
+      for (const entry of (result.models ?? []) as Array<{
+        name?: unknown;
+        displayName?: unknown;
+        supportedGenerationMethods?: unknown;
+      }>) {
+        const id =
+          typeof entry?.name === "string"
+            ? entry.name.trim().replace(/^models\//, "")
+            : "";
+        if (
+          !SAFE_MODEL_ID.test(id) ||
+          items.has(id) ||
+          /embedding|aqa|imagen|veo|learnlm/i.test(id)
+        )
+          continue;
+        const methods = Array.isArray(entry.supportedGenerationMethods)
+          ? entry.supportedGenerationMethods
+              .filter((method): method is string => typeof method === "string")
+              .map((method) => method.toLowerCase())
+          : [];
+        const capabilities = classifyGeminiCapabilities(id, methods);
+        if (!capabilities.length) continue;
+        const name =
+          typeof entry.displayName === "string" ? entry.displayName.trim() : "";
+        items.set(id, {
+          id,
+          label: name && name !== id ? name : undefined,
+          capabilities,
+        });
+      }
+      const token = result.nextPageToken;
+      if (token === undefined || token === "") return [...items.values()];
+      if (typeof token !== "string" || seenTokens.has(token))
+        throw new ProviderError("PROVIDER_INVALID_OUTPUT");
+      seenTokens.add(token);
+      url.searchParams.set("pageToken", token);
     }
-    return [...items.values()];
   }
 
   const url =
@@ -456,12 +482,10 @@ export async function listProviderModels(
   );
   if (!Array.isArray(result.data))
     throw new ProviderError("PROVIDER_INVALID_OUTPUT");
-  const allSafe: string[] = [];
   const items = new Map<string, ProviderModelOption>();
   for (const entry of result.data as Array<{ id?: unknown }>) {
     const id = typeof entry?.id === "string" ? entry.id.trim() : "";
     if (!SAFE_MODEL_ID.test(id)) continue;
-    allSafe.push(id);
     if (config.id === "deepseek") {
       if (!items.has(id)) items.set(id, { id, capabilities: ["text"] });
       continue;
@@ -470,10 +494,6 @@ export async function listProviderModels(
     const capabilities = classifyOpenAiCapabilities(id);
     if (capabilities.length && !items.has(id))
       items.set(id, { id, capabilities });
-  }
-  if (!items.size && allSafe.length) {
-    for (const id of allSafe)
-      items.set(id, { id, capabilities: ["text", "transcription"] });
   }
   return [...items.values()].sort((a, b) => a.id.localeCompare(b.id));
 }

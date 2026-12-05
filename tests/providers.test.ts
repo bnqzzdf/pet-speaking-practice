@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import {
   requestJson,
+  listProviderModels,
   ProviderError,
   generateFeedback,
   transcribeAudio,
@@ -710,8 +711,10 @@ test("listModels discovers capability-tagged models per provider and enforces ke
     },
   });
   await assert.rejects(
-    store.listModels("qwen", "https://evil.example/compatible-mode/v1", async () =>
-      json({ data: [] }),
+    store.listModels(
+      "qwen",
+      "https://evil.example/compatible-mode/v1",
+      async () => json({ data: [] }),
     ),
     /INVALID_QWEN_ENDPOINT/,
   );
@@ -738,34 +741,69 @@ test("listModels discovers capability-tagged models per provider and enforces ke
         data: [{ id: "deepseek-chat" }, { id: "deepseek-reasoner" }],
       });
     if (String(url).startsWith("https://generativelanguage.googleapis.com/"))
-      return json({
-        models: [
-          {
-            name: "models/gemini-2.5-flash",
-            displayName: "Gemini 2.5 Flash",
-            supportedGenerationMethods: ["generateContent"],
-          },
-          {
-            name: "models/gemini-2.5-flash-preview-tts",
-            displayName: "Gemini 2.5 Flash TTS",
-            supportedGenerationMethods: ["generateContent"],
-          },
-          {
-            name: "models/gemini-2.0-flash-live-001",
-            supportedGenerationMethods: ["bidiGenerateContent"],
-          },
-          {
-            name: "models/text-embedding-004",
-            supportedGenerationMethods: ["embedContent"],
-          },
-        ],
-      });
+      return new URL(String(url)).searchParams.has("pageToken")
+        ? json({
+            models: [
+              {
+                name: "models/gemini-4-hydrogen",
+                supportedGenerationMethods: ["generateContent"],
+              },
+              {
+                name: "models/gemini-2.5-flash",
+                supportedGenerationMethods: ["generateContent"],
+              },
+              {
+                name: "models/gemini-4-live-translate",
+                supportedGenerationMethods: ["bidiGenerateContent"],
+              },
+              {
+                name: "models/gemini-3.8-live-extended-thinking",
+                supportedGenerationMethods: ["bidiGenerateContent"],
+              },
+              { name: "models/gemini-3.5-transcribe" },
+              {
+                name: "models/gemini-4-image",
+                supportedGenerationMethods: ["generateContent"],
+              },
+              {
+                name: "models/gemini-unknown",
+                supportedGenerationMethods: ["countTokens"],
+              },
+            ],
+          })
+        : json({
+            nextPageToken: "next+/=",
+            models: [
+              {
+                name: "models/gemini-2.5-flash",
+                displayName: "Gemini 2.5 Flash",
+                supportedGenerationMethods: ["generateContent"],
+              },
+              {
+                name: "models/gemini-2.5-flash-preview-tts",
+                displayName: "Gemini 2.5 Flash TTS",
+                supportedGenerationMethods: ["generateContent"],
+              },
+              {
+                name: "models/gemini-2.0-flash-live-001",
+                supportedGenerationMethods: ["bidiGenerateContent"],
+              },
+              {
+                name: "models/text-embedding-004",
+                supportedGenerationMethods: ["embedContent"],
+              },
+            ],
+          });
     if (
       String(url) ===
       "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models"
     )
       return json({
-        data: [{ id: "qwen-omni-turbo-realtime" }, { id: "qwen-plus" }],
+        data: [
+          { id: "qwen-omni-turbo-realtime" },
+          { id: "qwen-omni-turbo" },
+          { id: "qwen-plus" },
+        ],
       });
     throw Error(`Unexpected URL: ${url}`);
   };
@@ -783,7 +821,7 @@ test("listModels discovers capability-tagged models per provider and enforces ke
     {
       id: "gemini-2.5-flash",
       label: "Gemini 2.5 Flash",
-      capabilities: ["text", "transcription"],
+      capabilities: ["text"],
     },
     {
       id: "gemini-2.5-flash-preview-tts",
@@ -795,6 +833,12 @@ test("listModels discovers capability-tagged models per provider and enforces ke
       label: undefined,
       capabilities: ["realtime"],
     },
+    { id: "gemini-4-hydrogen", label: undefined, capabilities: ["text"] },
+    {
+      id: "gemini-3.5-transcribe",
+      label: undefined,
+      capabilities: ["transcription"],
+    },
   ]);
   assert.deepEqual(await store.listModels("qwen", undefined, fetcher), [
     { id: "qwen-omni-turbo-realtime", capabilities: ["realtime"] },
@@ -802,5 +846,82 @@ test("listModels discovers capability-tagged models per provider and enforces ke
   assert.equal(seen[0].auth, "Bearer sk-openai");
   assert.equal(seen[1].auth, "Bearer sk-deepseek");
   assert.equal(seen[2].goog, "sk-gemini");
-  assert.equal(seen[3].auth, "Bearer sk-qwen");
+  assert.equal(seen[3].goog, "sk-gemini");
+  assert.equal(new URL(seen[3].url).searchParams.get("pageToken"), "next+/=");
+  assert.equal(seen[4].auth, "Bearer sk-qwen");
+});
+
+test("model discovery rejects repeated page tokens and empty compatible lists stay empty", async () => {
+  let pages = 0;
+  await assert.rejects(
+    listProviderModels({ id: "gemini", key: "fixture" }, async () => {
+      pages++;
+      return json({ nextPageToken: "same" });
+    }),
+    /PROVIDER_INVALID_OUTPUT/,
+  );
+  assert.equal(pages, 2);
+  assert.deepEqual(
+    await listProviderModels({ id: "openai", key: "fixture" }, async () =>
+      json({ data: [{ id: "text-embedding-3-small" }] }),
+    ),
+    [],
+  );
+});
+
+test("Gemini thinking levels are model-specific and flow through locked sessions and new requests", async () => {
+  const store = new ProviderSettingsStore(".local", {}, false);
+  store.update({
+    enabled: true,
+    adultOrSyntheticOnly: true,
+    keys: { gemini: "fixture" },
+  });
+  const before = store.lock(false);
+  assert.deepEqual(store.view().geminiThinkingLevels, {});
+  assert.throws(
+    () =>
+      store.update({ geminiThinkingLevels: { "gemini-3.8-flash": "xhigh" } }),
+    /INVALID_PROVIDER_SETTINGS/,
+  );
+  assert.throws(
+    () => store.update({ geminiThinkingLevels: { "gemini-4-live": "low" } }),
+    /INVALID_PROVIDER_SETTINGS/,
+  );
+  store.update({
+    models: { gemini: "gemini-4-hydrogen" },
+    geminiThinkingLevels: {
+      "gemini-4-hydrogen": "xhigh",
+      "gemini-3.8-flash": "medium",
+    },
+  });
+  const hydrogen = store.lock(false);
+  assert.equal(store.config(before).thinkingLevel, undefined);
+  assert.equal(store.config(hydrogen).thinkingLevel, "xhigh");
+  assert.equal(store.geminiImageConfig().thinkingLevel, "xhigh");
+  const sent: Array<{ url: string; thinking?: { thinkingLevel: string } }> = [];
+  const fetcher: Fetcher = async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    sent.push({
+      url: String(url),
+      thinking: body.generationConfig.thinkingConfig,
+    });
+    return json({
+      candidates: [
+        { finishReason: "STOP", content: { parts: [{ text: '{"ok":true}' }] } },
+      ],
+    });
+  };
+  await store.test("gemini", fetcher);
+  store.update({ models: { gemini: "gemini-3.8-flash" } });
+  await store.test("gemini", fetcher);
+  store.update({ geminiThinkingLevels: { "gemini-4-hydrogen": "xhigh" } });
+  await store.test("gemini", fetcher);
+  assert.deepEqual(
+    sent.map(({ thinking }) => thinking?.thinkingLevel),
+    ["XHIGH", "MEDIUM", undefined],
+  );
+  assert.match(sent[0].url, /gemini-4-hydrogen:generateContent$/);
+  assert.equal(store.config(hydrogen).thinkingLevel, "xhigh");
+  store.update({ models: { gemini: "constructor" } });
+  assert.equal(store.geminiImageConfig().thinkingLevel, undefined);
 });

@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { geminiThinkingLevels } from "../../../packages/api-contracts/providers";
 import type {
   CredentialProvider,
+  GeminiThinkingLevel,
   ModelCapability,
   ProviderId,
   ProviderModelOption,
@@ -23,8 +25,7 @@ interface ChoiceOption {
 const TEXT_MODEL_PRESETS: Record<ProviderId, ChoiceOption[]> = {
   gemini: [
     { value: "gemini-3.8-flash", label: "应用默认（gemini-3.8-flash）" },
-    { value: "gemini-2.5-flash", label: "快速均衡（gemini-2.5-flash）" },
-    { value: "gemini-2.5-pro", label: "高质量分析（gemini-2.5-pro）" },
+    { value: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
   ],
   openai: [
     { value: "gpt-6-luna", label: "应用默认（gpt-6-luna）" },
@@ -40,41 +41,37 @@ const TEXT_MODEL_PRESETS: Record<ProviderId, ChoiceOption[]> = {
   ],
 };
 
-const TRANSCRIPTION_MODEL_PRESETS: Record<"gemini" | "openai", ChoiceOption[]> = {
-  gemini: [
-    { value: "gemini-3.5-transcribe", label: "应用默认（gemini-3.5-transcribe）" },
-    { value: "gemini-2.5-flash", label: "多模态转写（gemini-2.5-flash）" },
-  ],
-  openai: [
-    { value: "gpt-transcribe", label: "应用默认（gpt-transcribe）" },
-    {
-      value: "gpt-4o-mini-transcribe",
-      label: "快速转写（gpt-4o-mini-transcribe）",
-    },
-    { value: "gpt-4o-transcribe", label: "高精度转写（gpt-4o-transcribe）" },
-    { value: "whisper-1", label: "经典 Whisper（whisper-1）" },
-  ],
-};
+const TRANSCRIPTION_MODEL_PRESETS: Record<"gemini" | "openai", ChoiceOption[]> =
+  {
+    gemini: [
+      {
+        value: "gemini-3.5-transcribe",
+        label: "应用默认（gemini-3.5-transcribe）",
+      },
+    ],
+    openai: [
+      { value: "gpt-transcribe", label: "应用默认（gpt-transcribe）" },
+      {
+        value: "gpt-4o-mini-transcribe",
+        label: "快速转写（gpt-4o-mini-transcribe）",
+      },
+      { value: "gpt-4o-transcribe", label: "高精度转写（gpt-4o-transcribe）" },
+      { value: "whisper-1", label: "经典 Whisper（whisper-1）" },
+    ],
+  };
 
 const SPEECH_MODEL_PRESETS: ChoiceOption[] = [
   { value: "gemini-3.8-flash-tts", label: "应用默认（gemini-3.8-flash-tts）" },
   {
-    value: "gemini-2.5-flash-preview-tts",
-    label: "快速朗读（gemini-2.5-flash-preview-tts）",
-  },
-  {
-    value: "gemini-2.5-pro-preview-tts",
-    label: "高质量朗读（gemini-2.5-pro-preview-tts）",
+    value: "gemini-3.8-flash-lite-tts",
+    label: "Gemini 3.8 Flash-Lite TTS",
   },
 ];
 
 const REALTIME_MODEL_PRESETS: Record<"gemini" | "qwen", ChoiceOption[]> = {
   gemini: [
     { value: "gemini-3.8-live", label: "应用默认（gemini-3.8-live）" },
-    {
-      value: "gemini-2.0-flash-live-001",
-      label: "实时对话（gemini-2.0-flash-live-001）",
-    },
+    { value: "gemini-4-live", label: "Gemini 4 Live" },
   ],
   qwen: [
     {
@@ -85,8 +82,15 @@ const REALTIME_MODEL_PRESETS: Record<"gemini" | "qwen", ChoiceOption[]> = {
       value: "qwen-omni-turbo-realtime",
       label: "千问实时（qwen-omni-turbo-realtime）",
     },
-    { value: "qwen2.5-omni-7b", label: "千问 Omni（qwen2.5-omni-7b）" },
   ],
+};
+
+const thinkingLabels: Record<GeminiThinkingLevel, string> = {
+  minimal: "最低",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
 };
 
 const GEMINI_VOICE_PRESETS: ChoiceOption[] = [
@@ -133,7 +137,7 @@ function SelectOrCustomField({
   fetchButton?: {
     loading: boolean;
     hasSavedKey: boolean;
-    hasFetched: boolean;
+    error?: string;
     onClick: () => void;
   };
   onChange: (value: string) => void;
@@ -171,7 +175,7 @@ function SelectOrCustomField({
           >
             {fetchButton.loading
               ? "获取中…"
-              : fetchButton.hasFetched
+              : fetched !== undefined
                 ? "刷新列表"
                 : "从 API 获取"}
           </button>
@@ -233,6 +237,15 @@ function SelectOrCustomField({
             onChange={(e) => onChange(e.target.value)}
           />
         )}
+        {fetchButton?.error ? (
+          <p className="settings-error" role="alert">
+            {fetchButton.error}
+          </p>
+        ) : fetched?.length === 0 ? (
+          <p className="settings-note" role="status">
+            API 未返回适用模型。
+          </p>
+        ) : null}
       </div>
     </div>
   );
@@ -261,12 +274,17 @@ export function ProviderSettingsDialog({
     {},
   );
   const [clearKeys, setClearKeys] = useState<CredentialProvider[]>([]);
-  const [fetchedModels, setFetchedModels] = useState<
-    Partial<Record<CredentialProvider, ProviderModelOption[]>>
-  >({});
-  const [fetchingProvider, setFetchingProvider] = useState<
-    CredentialProvider | ""
-  >("");
+  const [modelLookup, setModelLookup] = useState<{
+    scope: string;
+    loading: boolean;
+    options?: ProviderModelOption[];
+    error?: string;
+  }>();
+  const [modelRefresh, setModelRefresh] = useState<{
+    provider: CredentialProvider;
+    configVersion: number;
+    endpoint: string;
+  }>();
   const [previewAudio, setPreviewAudio] = useState("");
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<
@@ -275,6 +293,35 @@ export function ProviderSettingsDialog({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const selected = draft.selectedProvider;
+  const modelProvider =
+    tab === "text"
+      ? selected
+      : tab === "realtime"
+        ? draft.realtime.provider
+        : tab === "transcription"
+          ? draft.transcription.provider
+          : "gemini";
+  const refresh =
+    modelRefresh?.provider === modelProvider &&
+    modelRefresh.configVersion === saved.configVersion
+      ? modelRefresh
+      : undefined;
+  const modelEndpoint =
+    modelProvider === "qwen"
+      ? refresh?.endpoint || saved.realtime.endpoint
+      : undefined;
+  const hasModelKey = saved.hasKey[modelProvider];
+  const modelScope = JSON.stringify([
+    modelProvider,
+    saved.configVersion,
+    modelEndpoint,
+  ]);
+  const currentLookup =
+    modelLookup?.scope === modelScope ? modelLookup : undefined;
+  const thinkingOptions =
+    selected === "gemini" && saved.geminiThinkingLevels
+      ? geminiThinkingLevels(draft.models.gemini.trim())
+      : [];
   const dirty =
     JSON.stringify(draft) !== JSON.stringify(saved) ||
     Object.values(keys).some((value) => !!value?.trim()) ||
@@ -294,6 +341,41 @@ export function ProviderSettingsDialog({
         ?.scrollIntoView({ block: "nearest" });
   }, [previewAudio, tab]);
 
+  const requestModels = useEffectEvent(
+    (
+      provider: CredentialProvider,
+      endpoint?: string,
+    ): Promise<ProviderModelOption[]> =>
+      request("/api/provider-settings/models", { provider, endpoint }),
+  );
+  useEffect(() => {
+    if (!hasModelKey) return;
+    let active = true;
+    setModelLookup((previous) => ({
+      scope: modelScope,
+      loading: true,
+      options: previous?.scope === modelScope ? previous.options : undefined,
+    }));
+    void requestModels(modelProvider, modelEndpoint).then(
+      (options) => {
+        if (active)
+          setModelLookup({ scope: modelScope, loading: false, options });
+      },
+      (error: Error) => {
+        if (active)
+          setModelLookup((previous) => ({
+            scope: modelScope,
+            options: previous?.options,
+            loading: false,
+            error: error.message,
+          }));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [hasModelKey, modelScope, modelProvider, modelEndpoint, refresh]);
+
   function change(next: Partial<ProviderSettings>) {
     setPreviewAudio("");
     setDraft((old) => ({ ...old, ...next }));
@@ -311,6 +393,7 @@ export function ProviderSettingsDialog({
         enabled: draft.enabled,
         adultOrSyntheticOnly: draft.adultOrSyntheticOnly,
         models: draft.models,
+        geminiThinkingLevels: draft.geminiThinkingLevels,
         transcription: {
           enabled: draft.transcription.enabled,
           model: draft.transcription.model,
@@ -338,44 +421,24 @@ export function ProviderSettingsDialog({
       setBusy(false);
     }
   }
-  async function fetchModels(provider: CredentialProvider) {
-    setFetchingProvider(provider);
-    setError("");
-    setMessage("");
-    try {
-      const list = (await request("/api/provider-settings/models", {
-        provider,
-        ...(provider === "qwen" ? { endpoint: draft.realtime.endpoint } : {}),
-      })) as ProviderModelOption[];
-      setFetchedModels((old) => ({ ...old, [provider]: list }));
-      setMessage(
-        list.length
-          ? `已从 ${providerNames[provider]} 获取 ${list.length} 个可用模型。`
-          : `${providerNames[provider]} 未返回适用模型，可继续使用预设或自定义输入。`,
-      );
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setFetchingProvider("");
-    }
-  }
   function modelsFor(
-    provider: CredentialProvider,
     capability: ModelCapability,
   ): ProviderModelOption[] | undefined {
-    const all = fetchedModels[provider];
-    if (!all) return undefined;
-    const filtered = all.filter((m) => m.capabilities.includes(capability));
-    return filtered.length ? filtered : all;
+    return currentLookup?.options?.filter((model) =>
+      model.capabilities.includes(capability),
+    );
   }
-  function fetchProps(provider: CredentialProvider) {
-    return {
-      loading: fetchingProvider === provider,
-      hasSavedKey: saved.hasKey[provider],
-      hasFetched: !!fetchedModels[provider],
-      onClick: () => void fetchModels(provider),
-    };
-  }
+  const modelFetchButton = {
+    loading: currentLookup?.loading ?? false,
+    hasSavedKey: hasModelKey,
+    error: currentLookup?.error,
+    onClick: () =>
+      setModelRefresh({
+        provider: modelProvider,
+        configVersion: saved.configVersion,
+        endpoint: draft.realtime.endpoint,
+      }),
+  };
   async function test() {
     setBusy(true);
     setError("");
@@ -619,9 +682,9 @@ export function ProviderSettingsDialog({
                       label="实时模型"
                       value={draft.realtime.model}
                       presets={REALTIME_MODEL_PRESETS.qwen}
-                      fetched={modelsFor("qwen", "realtime")}
-                      disabled={busy || fetchingProvider === "qwen"}
-                      fetchButton={fetchProps("qwen")}
+                      fetched={modelsFor("realtime")}
+                      disabled={busy}
+                      fetchButton={modelFetchButton}
                       onChange={(value) =>
                         change({
                           realtime: { ...draft.realtime, model: value },
@@ -676,9 +739,9 @@ export function ProviderSettingsDialog({
                     label="实时模型"
                     value={draft.voice.liveModel}
                     presets={REALTIME_MODEL_PRESETS.gemini}
-                    fetched={modelsFor("gemini", "realtime")}
-                    disabled={busy || fetchingProvider === "gemini"}
-                    fetchButton={fetchProps("gemini")}
+                    fetched={modelsFor("realtime")}
+                    disabled={busy}
+                    fetchButton={modelFetchButton}
                     onChange={(value) =>
                       change({ voice: { ...draft.voice, liveModel: value } })
                     }
@@ -728,9 +791,9 @@ export function ProviderSettingsDialog({
                 label="朗读模型"
                 value={draft.voice.model}
                 presets={SPEECH_MODEL_PRESETS}
-                fetched={modelsFor("gemini", "speech")}
-                disabled={busy || fetchingProvider === "gemini"}
-                fetchButton={fetchProps("gemini")}
+                fetched={modelsFor("speech")}
+                disabled={busy}
+                fetchButton={modelFetchButton}
                 onChange={(value) =>
                   change({ voice: { ...draft.voice, model: value } })
                 }
@@ -809,14 +872,9 @@ export function ProviderSettingsDialog({
                 presets={
                   TRANSCRIPTION_MODEL_PRESETS[draft.transcription.provider]
                 }
-                fetched={modelsFor(
-                  draft.transcription.provider,
-                  "transcription",
-                )}
-                disabled={
-                  busy || fetchingProvider === draft.transcription.provider
-                }
-                fetchButton={fetchProps(draft.transcription.provider)}
+                fetched={modelsFor("transcription")}
+                disabled={busy}
+                fetchButton={modelFetchButton}
                 onChange={(value) =>
                   change({
                     transcription: { ...draft.transcription, model: value },
@@ -847,19 +905,59 @@ export function ProviderSettingsDialog({
                 </div>
               </fieldset>
               {keyField(selected)}
-              <SelectOrCustomField
-                key={`provider-model-${selected}`}
-                id="provider-model"
-                label="文字模型"
-                value={draft.models[selected]}
-                presets={TEXT_MODEL_PRESETS[selected]}
-                fetched={modelsFor(selected, "text")}
-                disabled={busy || fetchingProvider === selected}
-                fetchButton={fetchProps(selected)}
-                onChange={(value) =>
-                  change({ models: { ...draft.models, [selected]: value } })
+              <div
+                className={
+                  thinkingOptions.length ? "settings-field-grid" : undefined
                 }
-              />
+              >
+                <SelectOrCustomField
+                  key={`provider-model-${selected}`}
+                  id="provider-model"
+                  label="文字模型"
+                  value={draft.models[selected]}
+                  presets={TEXT_MODEL_PRESETS[selected]}
+                  fetched={modelsFor("text")}
+                  disabled={busy}
+                  fetchButton={modelFetchButton}
+                  onChange={(value) =>
+                    change({ models: { ...draft.models, [selected]: value } })
+                  }
+                />
+                {thinkingOptions.length > 0 && (
+                  <div className="api-field">
+                    <div className="field-heading">
+                      <label htmlFor="gemini-thinking-level">思考程度</label>
+                    </div>
+                    <select
+                      id="gemini-thinking-level"
+                      disabled={busy}
+                      value={
+                        draft.geminiThinkingLevels?.[
+                          draft.models.gemini.trim()
+                        ] ?? ""
+                      }
+                      onChange={(e) => {
+                        const model = draft.models.gemini.trim();
+                        const value = e.target.value;
+                        const level = thinkingOptions.find(
+                          (option) => option === value,
+                        );
+                        const levels = { ...draft.geminiThinkingLevels };
+                        if (level) levels[model] = level;
+                        else delete levels[model];
+                        change({ geminiThinkingLevels: levels });
+                      }}
+                    >
+                      <option value="">模型默认</option>
+                      {thinkingOptions.map((level) => (
+                        <option key={level} value={level}>
+                          {thinkingLabels[level]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
               <div className="settings-test-row">
                 <button
                   type="button"

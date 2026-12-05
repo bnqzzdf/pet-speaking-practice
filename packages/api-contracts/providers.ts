@@ -21,6 +21,34 @@ export interface ProviderModelOption {
   label?: string;
   capabilities: ModelCapability[];
 }
+export const GEMINI_THINKING_LEVELS = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] as const;
+export type GeminiThinkingLevel = (typeof GEMINI_THINKING_LEVELS)[number];
+
+const standardThinking = ["low", "medium", "high"] as const;
+const extendedThinking = [...standardThinking, "xhigh"] as const;
+const thinkingByModel: Record<string, readonly GeminiThinkingLevel[]> = {
+  "gemini-4-carbon": standardThinking,
+  "gemini-4-argon": standardThinking,
+  "gemini-4-neon": extendedThinking,
+  "gemini-4-hydrogen": extendedThinking,
+  "gemini-3.8-flash": standardThinking,
+  "gemini-3.6-flash": ["minimal", ...standardThinking],
+  "gemini-3.5-flash-lite": ["minimal", ...standardThinking],
+};
+
+// The Gemini model catalog reports whether thinking is supported, not its available levels.
+export function geminiThinkingLevels(
+  model: string,
+): readonly GeminiThinkingLevel[] {
+  return Object.hasOwn(thinkingByModel, model) ? thinkingByModel[model] : [];
+}
+
 export interface VoiceSettings {
   enabled: boolean;
   model: string;
@@ -62,6 +90,7 @@ export interface ProviderSettings {
   enabled: boolean;
   adultOrSyntheticOnly: boolean;
   models: Record<ProviderId, string>;
+  geminiThinkingLevels?: Record<string, GeminiThinkingLevel>;
   hasKey: Record<CredentialProvider, boolean>;
   keySource: Record<CredentialProvider, KeySource>;
   storage: "dpapi" | "memory";
@@ -81,6 +110,7 @@ export interface ProviderSettingsUpdate {
   enabled?: boolean;
   adultOrSyntheticOnly?: boolean;
   models?: Partial<Record<ProviderId, string>>;
+  geminiThinkingLevels?: ProviderSettings["geminiThinkingLevels"];
   keys?: Partial<Record<CredentialProvider, string>>;
   clearKeys?: CredentialProvider[];
   transcription?: {
@@ -98,6 +128,7 @@ export interface LockedProvider {
   mode: "api";
   id: ProviderId;
   model: string;
+  thinkingLevel?: GeminiThinkingLevel;
   transcriptionModel: string;
   transcriptionProvider?: TranscriptionProvider;
   voice?: VoiceSettings;

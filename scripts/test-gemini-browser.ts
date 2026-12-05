@@ -33,14 +33,70 @@ settings.update({
   keys: { gemini: "browser-test-key" },
 });
 const calls: string[] = [];
+const modelPageTokens: (string | null)[] = [];
+const textChecks: Array<{ model: string; level?: string }> = [];
 const service: Service = new Service(
   ":memory:",
   settings,
   async (url, init): Promise<Response> => {
+    const endpoint = new URL(String(url));
+    if (
+      endpoint.pathname === "/compatible-mode/v1/models" &&
+      endpoint.hostname === "llm-example.cn-beijing.maas.aliyuncs.com"
+    )
+      return Response.json({ data: [{ id: "qwen3.8-omni-flash-realtime" }] });
     if (!String(url).startsWith("https://generativelanguage.googleapis.com/"))
       throw Error("Unexpected external provider");
+    if (endpoint.pathname === "/v1beta/models") {
+      const token = endpoint.searchParams.get("pageToken");
+      modelPageTokens.push(token);
+      return token === "page-2"
+        ? Response.json({
+            models: [
+              {
+                name: "models/gemini-4-neon",
+                supportedGenerationMethods: ["generateContent"],
+              },
+            ],
+          })
+        : Response.json({
+            nextPageToken: "page-2",
+            models: [
+              {
+                name: "models/gemini-3.8-flash",
+                supportedGenerationMethods: ["generateContent"],
+              },
+              {
+                name: "models/gemini-4-hydrogen",
+                supportedGenerationMethods: ["generateContent"],
+              },
+              {
+                name: "models/gemini-4-live",
+                supportedGenerationMethods: ["bidiGenerateContent"],
+              },
+              {
+                name: "models/gemini-4-live-translate",
+                supportedGenerationMethods: ["bidiGenerateContent"],
+              },
+            ],
+          });
+    }
     const body = JSON.parse(String(init?.body));
     calls.push(body.model ?? "text");
+    if (body.contents?.[0]?.parts?.[0]?.text === '{"test":"synthetic"}') {
+      textChecks.push({
+        model: endpoint.pathname.split("/").at(-1)!.split(":")[0],
+        level: body.generationConfig.thinkingConfig?.thinkingLevel,
+      });
+      return Response.json({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: { parts: [{ text: '{"ok":true}' }] },
+          },
+        ],
+      });
+    }
     if (body.response_format)
       return new Response(
         JSON.stringify({
@@ -348,6 +404,89 @@ page.on("response", async (response) => {
 });
 try {
   await page.goto(`http://127.0.0.1:${webPort}`);
+  if (!qwenMode && process.argv.includes("--settings-only")) {
+    await page.getByRole("button", { name: "API 设置", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "API 设置" });
+    const refresh = dialog.getByRole("button", { name: "刷新列表" });
+    await expect(refresh).toBeEnabled();
+    expect(modelPageTokens).toEqual([null, "page-2"]);
+    const realtime = dialog.getByLabel("实时模型", { exact: true });
+    await expect(realtime.locator('option[value="gemini-4-live"]')).toHaveCount(
+      1,
+    );
+    await expect(
+      realtime.locator('option[value="gemini-4-live-translate"]'),
+    ).toHaveCount(0);
+    await refresh.click();
+    await expect.poll(() => modelPageTokens.length).toBe(4);
+    await expect(refresh).toBeEnabled();
+    await dialog.getByRole("tab", { name: "考官语音", exact: true }).click();
+    await expect(dialog.getByText("API 未返回适用模型。")).toBeVisible();
+    await expect(
+      dialog
+        .getByLabel("朗读模型", { exact: true })
+        .locator('option[value="gemini-4-hydrogen"]'),
+    ).toHaveCount(0);
+    await dialog.getByRole("tab", { name: "文字与反馈", exact: true }).click();
+    const model = dialog.getByLabel("文字模型", { exact: true });
+    const level = dialog.getByLabel("思考程度");
+    await expect(model.locator('option[value="gemini-4-neon"]')).toHaveCount(1);
+    await expect(level.locator('option[value="xhigh"]')).toHaveCount(0);
+    await model.selectOption("gemini-4-hydrogen");
+    await level.selectOption("xhigh");
+    await model.selectOption("gemini-3.8-flash");
+    await expect(level).toHaveValue("");
+    await model.selectOption("gemini-4-hydrogen");
+    await expect(level).toHaveValue("xhigh");
+    await dialog.getByRole("button", { name: "保存设置" }).click();
+    await dialog.getByRole("button", { name: "测试文字连接" }).click();
+    await expect(dialog.getByText("Gemini 连接测试通过。")).toBeVisible();
+    expect(textChecks).toEqual([
+      { model: "gemini-4-hydrogen", level: "XHIGH" },
+    ]);
+    await dialog.getByRole("button", { name: "关闭 API 设置" }).click();
+    await page.getByRole("button", { name: "API 设置", exact: true }).click();
+    await dialog.getByRole("tab", { name: "文字与反馈", exact: true }).click();
+    await expect(model).toHaveValue("gemini-4-hydrogen");
+    await expect(level).toHaveValue("xhigh");
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      )
+    )
+      throw Error("Gemini settings overflow");
+    console.log(
+      "PASS: Gemini automatic discovery, refresh, capability filters, and persisted thinking level",
+    );
+
+    let sentThinkingInLegacySave: boolean | undefined;
+    await page.route("**/api/provider-settings", async (route) => {
+      if (route.request().method() === "PUT")
+        sentThinkingInLegacySave = Object.hasOwn(
+          route.request().postDataJSON(),
+          "geminiThinkingLevels",
+        );
+      const response = await route.fetch();
+      const { geminiThinkingLevels: _thinking, ...legacySettings } =
+        await response.json();
+      await route.fulfill({ response, json: legacySettings });
+    });
+    await page.reload();
+    await page.getByRole("button", { name: "API 设置", exact: true }).click();
+    await dialog.getByRole("tab", { name: "文字与反馈", exact: true }).click();
+    await expect(model).toHaveValue("gemini-4-hydrogen");
+    await expect(level).toHaveCount(0);
+    await model.selectOption("gemini-3.8-flash");
+    await dialog.getByRole("button", { name: "保存设置" }).click();
+    await expect(
+      dialog.getByText("已保存。设置用于下一次练习。"),
+    ).toBeVisible();
+    expect(sentThinkingInLegacySave).toBe(false);
+    console.log(
+      "PASS: Gemini text settings can open and save with a legacy provider settings response",
+    );
+  }
   if (qwenMode) {
     await page.getByRole("button", { name: "API 设置", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "API 设置" });

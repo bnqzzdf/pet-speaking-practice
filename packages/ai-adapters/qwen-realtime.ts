@@ -382,20 +382,16 @@ export async function listQwenModels(
   );
   if (!Array.isArray(result.data))
     throw new ProviderError("PROVIDER_INVALID_OUTPUT");
-  const allSafe: string[] = [];
   const realtime = new Map<string, ProviderModelOption>();
   for (const entry of result.data as Array<{ id?: unknown }>) {
     const id = typeof entry?.id === "string" ? entry.id.trim() : "";
     if (!SAFE_MODEL_ID.test(id)) continue;
-    allSafe.push(id);
-    if (/realtime|omni/i.test(id) && !realtime.has(id))
+    if (
+      /-omni(?:-|$)/i.test(id) &&
+      /-realtime(?:-|$)/i.test(id) &&
+      !realtime.has(id)
+    )
       realtime.set(id, { id, capabilities: ["realtime"] });
   }
-  const options = realtime.size
-    ? [...realtime.values()]
-    : [...new Set(allSafe)].map((id) => ({
-        id,
-        capabilities: ["realtime"] as ProviderModelOption["capabilities"],
-      }));
-  return options.sort((a, b) => a.id.localeCompare(b.id));
+  return [...realtime.values()].sort((a, b) => a.id.localeCompare(b.id));
 }

@@ -1,6 +1,8 @@
 import {
   DEFAULT_VOICE,
   DEFAULT_REALTIME,
+  GEMINI_THINKING_LEVELS,
+  geminiThinkingLevels,
 } from "../../packages/api-contracts/providers.ts";
 import {
   listQwenModels,
@@ -53,6 +55,14 @@ const updateSchema = z
         gemini: model.optional(),
       })
       .strict()
+      .optional(),
+    geminiThinkingLevels: z
+      .record(model, z.enum(GEMINI_THINKING_LEVELS))
+      .refine((levels) =>
+        Object.entries(levels).every(([id, level]) =>
+          geminiThinkingLevels(id).includes(level),
+        ),
+      )
       .optional(),
     keys: z
       .object({
@@ -111,6 +121,7 @@ type Saved = {
   enabled: boolean;
   adultOrSyntheticOnly: boolean;
   models: Record<ProviderId, string>;
+  geminiThinkingLevels: NonNullable<ProviderSettings["geminiThinkingLevels"]>;
   transcription: {
     enabled: boolean;
     model: string;
@@ -130,6 +141,7 @@ export class ProviderSettingsStore {
       deepseek: "deepseek-flash",
       gemini: "gemini-3.8-flash",
     },
+    geminiThinkingLevels: {},
     transcription: {
       enabled: true,
       model: "gemini-3.5-transcribe",
@@ -328,8 +340,7 @@ export class ProviderSettingsStore {
     if (qwen && !this.key("qwen")) throw new ProviderError("QWEN_KEY_REQUIRED");
     return {
       mode: "api",
-      id,
-      model: this.settings.models[id],
+      ...this.textModel(id),
       transcriptionModel: this.settings.transcription.model,
       transcriptionProvider: this.settings.transcription.provider,
       voice:
@@ -345,17 +356,31 @@ export class ProviderSettingsStore {
     if (!this.settings.enabled || !this.settings.adultOrSyntheticOnly)
       throw new ProviderError("PROVIDER_DISABLED");
   }
+  private textModel<Id extends ProviderId>(id: Id) {
+    const model = this.settings.models[id];
+    const thinkingLevel =
+      id === "gemini" &&
+      Object.hasOwn(this.settings.geminiThinkingLevels, model)
+        ? this.settings.geminiThinkingLevels[model]
+        : undefined;
+    return { id, model, ...(thinkingLevel && { thinkingLevel }) };
+  }
   config(locked: LockedProvider) {
     this.assertEnabled();
     const key = this.key(locked.id);
     if (!key) throw new ProviderError("PROVIDER_KEY_REQUIRED");
-    return { id: locked.id, model: locked.model, key };
+    return {
+      id: locked.id,
+      model: locked.model,
+      ...(locked.thinkingLevel && { thinkingLevel: locked.thinkingLevel }),
+      key,
+    };
   }
   geminiImageConfig() {
     this.assertEnabled();
     const key = this.key("gemini");
     if (!key) throw new ProviderError("PART3_GEMINI_KEY_REQUIRED");
-    return { id: "gemini" as const, model: this.settings.models.gemini, key };
+    return { ...this.textModel("gemini"), key };
   }
   transcriptionKey(locked: LockedProvider) {
     this.config(locked);
@@ -429,7 +454,7 @@ export class ProviderSettingsStore {
     if (!ids.includes(id)) throw new ProviderError("INVALID_PROVIDER");
     const key = this.key(id);
     if (!key) throw new ProviderError("PROVIDER_KEY_REQUIRED");
-    return testProvider({ id, model: this.settings.models[id], key }, fetcher);
+    return testProvider({ ...this.textModel(id), key }, fetcher);
   }
   async listModels(
     id: CredentialProvider,
