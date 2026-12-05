@@ -253,13 +253,12 @@ test("settings never expose keys, blank preserves, env cannot be falsely cleared
   assert.equal(p.view().keySource.openai, "memory");
   p.update({ keys: { openai: "  " } });
   assert.equal(p.view().hasKey.openai, true);
-  assert.throws(() => p.lock(false, false), /ADULT_DATA_CONFIRMATION_REQUIRED/);
-  assert.equal(p.lock(false, true).dataScope, "adult");
+  assert.equal(p.lock(false).dataScope, "adult");
   p.update({ selectedProvider: "gemini", keys: { gemini: "g" } });
-  assert.equal(p.lock(true, false).id, "gemini");
+  assert.equal(p.lock(true).id, "gemini");
   p.update({ selectedProvider: "deepseek", clearKeys: ["openai"] });
-  assert.throws(() => p.lock(false, true), /TRANSCRIPTION_REQUIRED/);
-  assert.equal(p.lock(true, false).id, "deepseek");
+  assert.throws(() => p.lock(false), /TRANSCRIPTION_REQUIRED/);
+  assert.equal(p.lock(true).id, "deepseek");
   const env = new ProviderSettingsStore(
     ".local",
     { OPENAI_API_KEY: "env-secret" },
@@ -463,7 +462,6 @@ test("transcription response after pause or deletion is discarded, preserving sa
       );
     const created = svc.create("SET-00", "d", "single", 1, "A", false, {
       providerMode: "api",
-      adultDataConfirmed: true,
     });
     let s = svc.read(created.state.id);
     svc.event(
@@ -519,7 +517,6 @@ test("transcription successful submission is idempotent, never trusts caller tex
     });
   const created = svc.create("SET-00", "d", "single", 1, "A", false, {
     providerMode: "api",
-    adultDataConfirmed: true,
   });
   let s = svc.read(created.state.id);
   p.update({
@@ -633,7 +630,6 @@ test("feedback disabled precheck does not spend attempts and changed evidence in
     );
   const created = svc.create("SET-00", "d", "single", 1, "A", false, {
     providerMode: "api",
-    adultDataConfirmed: true,
   });
   const s = svc.read(created.state.id);
   s.phase = "FINISHED";

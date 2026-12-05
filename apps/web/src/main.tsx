@@ -182,7 +182,6 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
       setSetId(next?.id ?? "");
     }
   }, [sets, setId, part]);
-  const [adultDataConfirmed, setAdultDataConfirmed] = useState(false);
   const [recordingLive, setRecordingLive] = useState(false);
   const [audioReady, setAudioReady] = useState(false),
     [preparing, setPreparing] = useState(false);
@@ -688,7 +687,6 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
       part2Seconds,
       syntheticMode: demo,
       providerMode,
-      adultDataConfirmed,
     };
     const voice =
       providerMode === "api" &&
@@ -848,7 +846,6 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
     replayRequest.current++;
     setAudio(null);
     setText("");
-    setAdultDataConfirmed(false);
     setRecordingLive(false);
     setError("");
     credentials = null;
@@ -1154,7 +1151,7 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
       ? "partner"
       : "examiner";
   return (
-    <main className={s ? "app-shell in-session" : "app-shell"}>
+    <main className={s ? "app-shell in-session" : "app-shell is-setup"}>
       <SiteHeader isHome>
         <button
           className="quiet-button"
@@ -1230,12 +1227,10 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
         </div>
       )}
       {!s ? (
-        <div className="setup-layout">
+        <div className="setup-stage">
           <div className="welcome">
             <h1>
-              慢慢说，
-              <br />
-              <span>也没关系。</span>
+              慢慢说，<span>也没关系。</span>
             </h1>
             <div className="voice-art" aria-hidden="true">
               <i />
@@ -1249,90 +1244,217 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
               <i />
             </div>
           </div>
-          <section className="setup-card" aria-label="设置练习">
-            <fieldset className="scope-picker" disabled={busy}>
-              <legend className="sr-only">练习范围</legend>
-              <label className="scope-option scope-all">
-                <input
-                  type="radio"
-                  name="practice-part"
-                  value="0"
-                  checked={part === "0"}
-                  onChange={() => {
-                    chooseScope(0);
-                  }}
-                />
-                <span>
-                  <strong>完整练习</strong>
-                  <span className="scope-check">
-                    <Icon name="check" />
-                  </span>
+          <fieldset className="scope-picker" disabled={busy}>
+            <legend className="sr-only">练习范围</legend>
+            <label className="scope-option scope-all">
+              <input
+                type="radio"
+                name="practice-part"
+                value="0"
+                checked={part === "0"}
+                onChange={() => {
+                  chooseScope(0);
+                }}
+              />
+              <span>
+                <span className="part-number">ALL</span>
+                <strong>完整练习</strong>
+                <span className="scope-check">
+                  <Icon name="check" />
                 </span>
-              </label>
-              <div className="part-grid">
-                {parts.map((p) => (
-                  <label className="scope-option" key={p.id}>
-                    <input
-                      type="radio"
-                      name="practice-part"
-                      value={p.id}
-                      checked={part === String(p.id)}
-                      onChange={() => {
-                        chooseScope(p.id);
-                      }}
-                    />
-                    <span>
-                      <span className="part-number">0{p.id}</span>
-                      <strong>{p.title}</strong>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <PracticeSelector
-              key={part}
-              packs={sets}
-              id={setId}
-              part={Number(part)}
-              disabled={busy}
-              onChange={setSetId}
-            />
-            {(part === "0" || part === "2") && (
-              <label className="part2-time-setting">
-                图片描述时长
-                <select
-                  value={part2Seconds}
-                  onChange={(e) => setPart2Seconds(Number(e.target.value))}
-                >
-                  <option value={60}>1 分钟（考试时长）</option>
-                  <option value={120}>2 分钟</option>
-                  <option value={180}>3 分钟</option>
-                </select>
-              </label>
-            )}
-            <fieldset className="input-mode">
-              <legend className="sr-only">回答方式</legend>
-              {[
-                { value: false, label: "录音练习" },
-                { value: true, label: "文字演示" },
-              ].map((m) => (
-                <label key={m.label}>
+              </span>
+            </label>
+            <div className="part-grid">
+              {parts.map((p) => (
+                <label className="scope-option" key={p.id}>
                   <input
                     type="radio"
-                    name="input-mode"
-                    checked={demo === m.value}
+                    name="practice-part"
+                    value={p.id}
+                    checked={part === String(p.id)}
                     onChange={() => {
-                      setDemo(m.value);
-                      localStorage.petDemo = String(m.value);
+                      chooseScope(p.id);
                     }}
                   />
-                  <span>{m.label}</span>
+                  <span>
+                    <span className="part-number">0{p.id}</span>
+                    <strong>{p.title}</strong>
+                  </span>
                 </label>
               ))}
-            </fieldset>
-            <details className="setup-options">
-              <summary>更多设置</summary>
-              <label className="check-row">
+            </div>
+          </fieldset>
+          <div className="setup-layout">
+            <div className="practice-choice-panel">
+              <PracticeSelector
+                key={part}
+                packs={sets}
+                id={setId}
+                part={Number(part)}
+                disabled={busy}
+                onChange={setSetId}
+              />
+              {(part === "0" || part === "2") && (
+                <div className="practice-choice-params">
+                  <label className="part2-time-setting">
+                    图片描述时长
+                    <select
+                      value={part2Seconds}
+                      onChange={(e) => setPart2Seconds(Number(e.target.value))}
+                    >
+                      <option value={60}>1 分钟（考试时长）</option>
+                      <option value={120}>2 分钟</option>
+                      <option value={180}>3 分钟</option>
+                    </select>
+                  </label>
+                  {!independentPart && (
+                    <fieldset className="picture-choice">
+                      <legend>Part 2 图片</legend>
+                      {["A", "B"].map((v) => (
+                        <label key={v}>
+                          <input
+                            type="radio"
+                            name="picture-side"
+                            checked={side === v}
+                            onChange={() => setSide(v)}
+                          />
+                          <span>图片 {v}</span>
+                        </label>
+                      ))}
+                    </fieldset>
+                  )}
+                </div>
+              )}
+            </div>
+            <section className="setup-card" aria-label="设置练习">
+            <div className="setup-card-body">
+              <div className="input-mode-row">
+                <fieldset className="input-mode">
+                  <legend className="sr-only">回答方式</legend>
+                  {[
+                    { value: false, label: "录音练习" },
+                    { value: true, label: "文字演示" },
+                  ].map((m) => (
+                    <label key={m.label}>
+                      <input
+                        type="radio"
+                        name="input-mode"
+                        checked={demo === m.value}
+                        onChange={() => {
+                          setDemo(m.value);
+                          localStorage.petDemo = String(m.value);
+                        }}
+                      />
+                      <span>{m.label}</span>
+                    </label>
+                  ))}
+                </fieldset>
+                <button
+                  type="button"
+                  className="quiet-button mic-check-button"
+                  onClick={() => guard(checkMicrophone)}
+                >
+                  <Icon name="mic" />
+                  检查麦克风
+                </button>
+              </div>
+              <fieldset className="input-mode provider-mode">
+                <legend className="sr-only">搭档模式</legend>
+                {(
+                  [
+                    { value: "demo", label: "本机演示搭档" },
+                    { value: "api", label: "AI 搭档" },
+                  ] as const
+                ).map((mode) => (
+                  <label key={mode.value}>
+                    <input
+                      type="radio"
+                      name="provider-mode"
+                      checked={providerMode === mode.value}
+                      onChange={() => setProviderMode(mode.value)}
+                    />
+                    <span>{mode.label}</span>
+                  </label>
+                ))}
+              </fieldset>
+              {providerMode === "demo" && (
+                <p className="practice-mode-status" role="status">
+                  本机练习
+                </p>
+              )}
+              {providerMode === "api" && (
+                <div className="api-practice-status">
+                  {!providerSettings?.enabled ||
+                  !providerSettings.adultOrSyntheticOnly ? (
+                    <p>
+                      请先在 API 设置中启用成人或虚构数据测试。
+                      <button
+                        type="button"
+                        className="quiet-button inline-settings-link"
+                        disabled={!providerSettings || busy}
+                        onClick={() => setSettingsOpen(true)}
+                      >
+                        打开 API 设置
+                      </button>
+                    </p>
+                  ) : !providerSettings.hasKey[
+                      providerSettings.selectedProvider
+                    ] ? (
+                    <p>
+                      请先配置 {providerNames[providerSettings.selectedProvider]}{" "}
+                      密钥。
+                      <button
+                        type="button"
+                        className="quiet-button inline-settings-link"
+                        disabled={!providerSettings || busy}
+                        onClick={() => setSettingsOpen(true)}
+                      >
+                        打开 API 设置
+                      </button>
+                    </p>
+                  ) : !demo &&
+                    (!providerSettings.transcription.enabled ||
+                      !providerSettings.transcription.hasKey) ? (
+                    <p>
+                      请在 API 设置中配置所选录音转写服务。
+                      <button
+                        type="button"
+                        className="quiet-button inline-settings-link"
+                        disabled={!providerSettings || busy}
+                        onClick={() => setSettingsOpen(true)}
+                      >
+                        打开 API 设置
+                      </button>
+                    </p>
+                  ) : providerSettings.realtime.provider === "qwen" &&
+                    providerSettings.voice.live &&
+                    !providerSettings.hasKey.qwen ? (
+                    <p>
+                      请在 API 设置的“Part 3 实时搭档”中填写百炼密钥。
+                      <button
+                        type="button"
+                        className="quiet-button inline-settings-link"
+                        disabled={!providerSettings || busy}
+                        onClick={() => setSettingsOpen(true)}
+                      >
+                        打开 API 设置
+                      </button>
+                    </p>
+                  ) : (
+                    <>
+                      <p className="practice-mode-status" role="status">
+                        {providerSettings.realtime.provider === "qwen" &&
+                        providerSettings.voice.live &&
+                        ["0", "3"].includes(part)
+                          ? `实时搭档：千问 · ${providerSettings.realtime.model}`
+                          : `${providerNames[providerSettings.selectedProvider]} · ${providerSettings.models[providerSettings.selectedProvider]}`}
+                      </p>
+                      {demo && <p>输入虚构内容；文字将发送给所选服务。</p>}
+                    </>
+                  )}
+                </div>
+              )}
+              <label className="check-row assist-check-row">
                 <input
                   type="checkbox"
                   checked={assisted}
@@ -1340,187 +1462,95 @@ function App({ selection }: { selection?: { id: string; part: string } }) {
                 />
                 辅助练习（字幕与手动轮次）
               </label>
-              {!independentPart && (part === "0" || part === "2") && (
-                <fieldset className="picture-choice">
-                  <legend>Part 2 图片</legend>
-                  {["A", "B"].map((v) => (
-                    <label key={v}>
-                      <input
-                        type="radio"
-                        name="picture-side"
-                        checked={side === v}
-                        onChange={() => setSide(v)}
-                      />
-                      <span>图片 {v}</span>
-                    </label>
-                  ))}
-                </fieldset>
+              {status && (
+                <p className="live-status" role="status">
+                  {status}
+                </p>
               )}
-              <button
-                className="quiet-button"
-                onClick={() => guard(checkMicrophone)}
-              >
-                <Icon name="mic" />
-                检查麦克风
-              </button>
-            </details>
-            <fieldset className="input-mode provider-mode">
-              <legend className="sr-only">搭档模式</legend>
-              {(
-                [
-                  { value: "demo", label: "本机演示搭档" },
-                  { value: "api", label: "AI 搭档" },
-                ] as const
-              ).map((mode) => (
-                <label key={mode.value}>
-                  <input
-                    type="radio"
-                    name="provider-mode"
-                    checked={providerMode === mode.value}
-                    onChange={() => setProviderMode(mode.value)}
-                  />
-                  <span>{mode.label}</span>
-                </label>
-              ))}
-            </fieldset>
-            {providerMode === "demo" && (
-              <p className="practice-mode-status" role="status">
-                本机练习
-              </p>
-            )}
-            {providerMode === "api" && (
-              <div className="api-practice-status">
-                {!providerSettings?.enabled ||
-                !providerSettings.adultOrSyntheticOnly ? (
-                  <p>请先在 API 设置中启用成人或虚构数据测试。</p>
-                ) : !providerSettings.hasKey[
-                    providerSettings.selectedProvider
-                  ] ? (
+              {speechCheck && (
+                <div className="speech-preflight" role="status">
                   <p>
-                    请先配置 {providerNames[providerSettings.selectedProvider]}{" "}
-                    密钥。
+                    有 {speechCheck.missing} 段语音未准备 ·{" "}
+                    {speechCheck.characters} 字符
                   </p>
-                ) : !demo &&
-                  (!providerSettings.transcription.enabled ||
-                    !providerSettings.transcription.hasKey) ? (
-                  <p>请在 API 设置中配置所选录音转写服务。</p>
-                ) : providerSettings.realtime.provider === "qwen" &&
-                  providerSettings.voice.live &&
-                  !providerSettings.hasKey.qwen ? (
-                  <p>请在 API 设置的“Part 3 实时搭档”中填写百炼密钥。</p>
-                ) : (
-                  <>
-                    <p className="practice-mode-status" role="status">
-                      {providerSettings.realtime.provider === "qwen" &&
-                      providerSettings.voice.live &&
-                      ["0", "3"].includes(part)
-                        ? `实时搭档：千问 · ${providerSettings.realtime.model}`
-                        : `${providerNames[providerSettings.selectedProvider]} · ${providerSettings.models[providerSettings.selectedProvider]}`}
-                    </p>
-                    {demo ? (
-                      <p>输入虚构内容；文字将发送给所选服务。</p>
-                    ) : (
-                      <label className="check-row">
-                        <input
-                          type="checkbox"
-                          checked={adultDataConfirmed}
-                          onChange={(e) =>
-                            setAdultDataConfirmed(e.target.checked)
-                          }
-                        />
-                        本次为成人测试；录音与文字发往已配置的转写和对话服务
-                      </label>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-            {status && (
-              <p className="live-status" role="status">
-                {status}
-              </p>
-            )}
-            {speechCheck && (
-              <div className="speech-preflight" role="status">
-                <p>
-                  有 {speechCheck.missing} 段语音未准备 ·{" "}
-                  {speechCheck.characters} 字符
-                </p>
-                <p>
-                  {speechCheck.profile.voice} · 使用 Gemini API 生成，已有{" "}
-                  {speechCheck.ready} 段可复用。
-                </p>
-                {preparing ? (
-                  <button
-                    className="quiet-button"
-                    onClick={() => {
-                      prepareCancelled.current = true;
-                      if (speechJobId)
-                        void libraryRequest(
-                          `/speech/jobs/${speechJobId}/cancel`,
-                          {},
-                        ).catch((e) => setError(e.message));
-                    }}
-                  >
-                    停止准备
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      className="primary"
-                      disabled={busy}
-                      onClick={() => guard(() => beginPractice(true))}
-                    >
-                      准备并开始
-                    </button>
+                  <p>
+                    {speechCheck.profile.voice} · 使用 Gemini API 生成，已有{" "}
+                    {speechCheck.ready} 段可复用。
+                  </p>
+                  {preparing ? (
                     <button
                       className="quiet-button"
-                      disabled={busy}
                       onClick={() => {
-                        setProviderMode("demo");
-                        setDemo(true);
-                        setSpeechCheck(null);
+                        prepareCancelled.current = true;
+                        if (speechJobId)
+                          void libraryRequest(
+                            `/speech/jobs/${speechJobId}/cancel`,
+                            {},
+                          ).catch((e) => setError(e.message));
                       }}
                     >
-                      改用文字演示
+                      停止准备
                     </button>
-                  </>
-                )}
-              </div>
-            )}
-            {!speechCheck && (
-              <button
-                className="primary start-button"
-                disabled={
-                  busy ||
-                  !sets.length ||
-                  !setId ||
-                  (providerMode === "api" &&
-                    (!providerSettings?.enabled ||
-                      !providerSettings.adultOrSyntheticOnly ||
-                      !providerSettings.hasKey[
-                        providerSettings.selectedProvider
-                      ] ||
-                      (providerSettings.realtime.provider === "qwen" &&
-                        providerSettings.voice.live &&
-                        !providerSettings.hasKey.qwen) ||
-                      (!demo &&
-                        (!adultDataConfirmed ||
-                          !providerSettings.transcription.enabled ||
-                          !providerSettings.transcription.hasKey))))
-                }
-                onClick={() => guard(() => beginPractice())}
-              >
-                {busy
-                  ? "正在准备…"
-                  : assisted || demo
-                    ? "开始练习"
-                    : "开始模拟"}
-                <Icon name="arrow" />
-              </button>
-            )}
-            <p className="settings-note">考官与搭档为 AI 虚拟角色。</p>
+                  ) : (
+                    <>
+                      <button
+                        className="primary"
+                        disabled={busy}
+                        onClick={() => guard(() => beginPractice(true))}
+                      >
+                        准备并开始
+                      </button>
+                      <button
+                        className="quiet-button"
+                        disabled={busy}
+                        onClick={() => {
+                          setProviderMode("demo");
+                          setDemo(true);
+                          setSpeechCheck(null);
+                        }}
+                      >
+                        改用文字演示
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="setup-card-footer">
+              {!speechCheck && (
+                <button
+                  className="primary start-button"
+                  disabled={
+                    busy ||
+                    !sets.length ||
+                    !setId ||
+                    (providerMode === "api" &&
+                      (!providerSettings?.enabled ||
+                        !providerSettings.adultOrSyntheticOnly ||
+                        !providerSettings.hasKey[
+                          providerSettings.selectedProvider
+                        ] ||
+                        (providerSettings.realtime.provider === "qwen" &&
+                          providerSettings.voice.live &&
+                          !providerSettings.hasKey.qwen) ||
+                        (!demo &&
+                          (!providerSettings.transcription.enabled ||
+                            !providerSettings.transcription.hasKey))))
+                  }
+                  onClick={() => guard(() => beginPractice())}
+                >
+                  {busy
+                    ? "正在准备…"
+                    : assisted || demo
+                      ? "开始练习"
+                      : "开始模拟"}
+                  <Icon name="arrow" />
+                </button>
+              )}
+              <p className="settings-note">考官与搭档为 AI 虚拟角色。</p>
+            </div>
           </section>
+          </div>
         </div>
       ) : (
         <>

@@ -311,11 +311,9 @@ export class ProviderSettingsStore {
     this.generation++;
     return this.view();
   }
-  lock(synthetic: boolean, adultConfirmed: boolean): LockedProvider {
+  lock(synthetic: boolean): LockedProvider {
     this.assertEnabled();
     const id = this.settings.selectedProvider;
-    if (!synthetic && !adultConfirmed)
-      throw new ProviderError("ADULT_DATA_CONFIRMATION_REQUIRED");
     if (!this.key(id)) throw new ProviderError("PROVIDER_KEY_REQUIRED");
     if (
       !synthetic &&

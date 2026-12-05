@@ -152,7 +152,6 @@ const service: Service = new Service(
 const wav = pcmWav(Buffer.alloc(32000), 16000);
 const created = service.create("SET-00", "test", "single", 2, "A", false, {
     providerMode: "api",
-    adultDataConfirmed: true,
   }),
   s = service.read(created.state.id);
 s.phase = "PROMPT";

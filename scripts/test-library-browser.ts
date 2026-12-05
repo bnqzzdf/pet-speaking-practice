@@ -346,7 +346,6 @@ try {
   expect(service.library.sets()[0].p2Sides?.A).toBe(q.id);
   await card.getByRole("button", { name: "练习", exact: true }).click();
   await expect(page.getByLabel("图片描述时长")).toHaveValue("180");
-  await page.getByRole("checkbox", { name: /本次为成人测试/ }).check();
   await page.getByRole("button", { name: "开始模拟", exact: true }).click();
   await expect
     .poll(() => {
@@ -428,7 +427,6 @@ try {
     .locator(".library-card")
     .getByRole("button", { name: "练习", exact: true })
     .click();
-  await page.getByRole("checkbox", { name: /本次为成人测试/ }).check();
   const before = (
     service.db.prepare("SELECT count(*) n FROM sessions").get() as { n: number }
   ).n;

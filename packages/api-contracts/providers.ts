@@ -93,7 +93,6 @@ export interface ProviderSettingsUpdate {
 }
 export interface ProviderSessionSetup {
   providerMode?: "demo" | "api";
-  adultDataConfirmed?: boolean;
 }
 export interface LockedProvider {
   mode: "api";

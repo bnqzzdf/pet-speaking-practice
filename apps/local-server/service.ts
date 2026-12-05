@@ -197,10 +197,7 @@ export class Service {
     s.syntheticMode = syntheticMode;
     s.part2Seconds = part2Seconds ?? (mode === "single" ? 180 : 60);
     if (providerSetup.providerMode === "api")
-      s.providerConfig = this.providers.lock(
-        syntheticMode,
-        providerSetup.adultDataConfirmed === true,
-      );
+      s.providerConfig = this.providers.lock(syntheticMode);
     else if (
       providerSetup.providerMode &&
       providerSetup.providerMode !== "demo"

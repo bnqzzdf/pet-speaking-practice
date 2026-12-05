@@ -40,9 +40,9 @@ test("Qwen credentials and live selection are independent of text and speech set
     keys: { gemini: "gemini-secret" },
     realtime: { provider: "qwen" },
   });
-  assert.throws(() => store.lock(false, true), /QWEN_KEY_REQUIRED/);
+  assert.throws(() => store.lock(false), /QWEN_KEY_REQUIRED/);
   store.update({ keys: { qwen: "qwen-secret" } });
-  const locked = store.lock(false, true);
+  const locked = store.lock(false);
   assert.equal(locked.id, "gemini");
   assert.equal(locked.voice?.enabled, true);
   assert.equal(locked.voice?.live, false);
@@ -212,7 +212,7 @@ test("Qwen gateway keeps recordings, late transcripts, interrupted output and re
     3,
     "A",
     false,
-    { providerMode: "api", adultDataConfirmed: true },
+    { providerMode: "api" },
   );
   const id = created.state.id;
   const act = (type: string, payload: Record<string, unknown> = {}) => {

@@ -56,7 +56,6 @@ function event(
 function start(service: Service, part = 1) {
   return service.create("SET-00", "test-device", "single", part, "A", false, {
     providerMode: "api",
-    adultDataConfirmed: true,
   });
 }
 function liveSession(service: Service) {
@@ -87,7 +86,7 @@ async function eventually(check: () => boolean) {
 
 test("Gemini-only defaults lock ASR, speech and Live without an OpenAI key", () => {
   const p = settings(),
-    locked = p.lock(false, true);
+    locked = p.lock(false);
   assert.equal(locked.id, "gemini");
   assert.equal(locked.transcriptionProvider, "gemini");
   assert.equal(locked.transcriptionModel, "gemini-3.5-transcribe");

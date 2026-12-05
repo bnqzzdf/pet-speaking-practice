@@ -131,7 +131,6 @@ export function createApp(service: Service) {
         b.syntheticMode === true,
         {
           providerMode: b.providerMode,
-          adultDataConfirmed: b.adultDataConfirmed === true,
         },
         b.part2Seconds,
         b.contentVersion,

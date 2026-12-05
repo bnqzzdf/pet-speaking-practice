@@ -117,7 +117,6 @@ function question(service: Service, part: 2 | 3 = 2) {
 const start = (s: Service, q: LibraryQuestion) =>
   s.create(`question:${q.id}`, "device", "single", q.part, "A", false, {
     providerMode: "api",
-    adultDataConfirmed: true,
   });
 
 test("library uploads decode real bytes, reject spoofed/oversized data and deduplicate assets", () => {
@@ -610,7 +609,6 @@ test("HTTP library requires local header, plans do not call model, stale plan re
       side: "A",
       deviceId: "test",
       providerMode: "api",
-      adultDataConfirmed: true,
       requirePrepared: true,
       configVersion: f.settings.view().configVersion,
     };

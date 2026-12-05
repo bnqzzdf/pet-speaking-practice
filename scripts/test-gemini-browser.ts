@@ -475,7 +475,6 @@ try {
         });
       });
     }
-    await page.getByRole("checkbox", { name: /本次为成人测试/ }).check();
     await page.getByRole("button", { name: "开始模拟" }).click();
     await page.getByRole("button", { name: "准备并开始", exact: true }).click();
     await expect

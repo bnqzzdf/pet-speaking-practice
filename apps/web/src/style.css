@@ -67,16 +67,21 @@ button {
   border: 0;
 }
 .app-shell {
-  max-width: 1160px;
-  padding: 0 40px;
-  margin: auto;
+  max-width: 1440px;
+  padding: 0 48px;
+  margin: 0 auto;
+}
+.app-shell.is-setup {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
 }
 .site-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  min-height: 110px;
+  min-height: 82px;
   border-bottom: 1px solid var(--line);
 }
 .brand {
@@ -435,22 +440,31 @@ button {
 .settings-success {
   color: var(--green);
 }
-.provider-mode {
-  margin-top: 18px;
-}
 .api-practice-status {
   color: #70816d;
   font-size: 12px;
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
+.api-practice-status p {
+  margin: 8px 0;
+}
 .api-practice-status .check-row {
-  margin-top: 14px;
+  margin-top: 10px;
   font-size: 12px;
 }
 .api-practice-status .practice-mode-status {
   white-space: normal;
   max-width: 100%;
+  margin: 8px 0 4px;
+}
+.inline-settings-link {
+  display: inline-flex;
+  padding: 2px 8px;
+  min-height: 28px;
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--green);
 }
 .partner-failure p {
   color: #94614f;
@@ -731,62 +745,97 @@ button {
     font-size: 11px;
   }
 }
+.setup-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  gap: clamp(24px, 3.8vh, 44px);
+  padding: clamp(20px, 3vh, 36px) 0;
+}
 .setup-layout {
   display: grid;
-  grid-template-columns: 0.9fr 1.1fr;
-  gap: 70px;
+  grid-template-columns: minmax(0, 1.08fr) minmax(380px, 0.92fr);
+  gap: 28px;
+  align-items: stretch;
+}
+.welcome {
+  display: flex;
   align-items: center;
-  padding: 60px 0 48px;
+  justify-content: space-between;
+  gap: 16px;
 }
 .welcome h1 {
   margin: 0;
-  font-size: clamp(38px, 4.5vw, 58px);
+  font-size: clamp(30px, 2.8vw, 42px);
   font-weight: 600;
-  letter-spacing: -0.05em;
-  line-height: 1.5;
+  letter-spacing: -0.04em;
+  line-height: 1.25;
 }
 .welcome h1 span {
   color: #879b84;
+  white-space: nowrap;
 }
 .voice-art {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 9px;
-  width: 220px;
-  height: 146px;
-  margin: 36px 0 0 -22px;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 52px;
+  flex: 0 0 auto;
 }
 .voice-art i {
-  width: 10px;
-  height: 17px;
-  border-radius: 12px;
+  width: 6px;
+  height: 11px;
+  border-radius: 10px;
   background: #c1cfb7;
 }
 .voice-art i:nth-child(2),
 .voice-art i:nth-child(8) {
-  height: 32px;
+  height: 20px;
 }
 .voice-art i:nth-child(3),
 .voice-art i:nth-child(7) {
-  height: 56px;
+  height: 30px;
   background: #9bad91;
 }
 .voice-art i:nth-child(4),
 .voice-art i:nth-child(6) {
-  height: 87px;
+  height: 41px;
   background: #6c8d71;
 }
 .voice-art i:nth-child(5) {
-  height: 118px;
+  height: 52px;
   background: var(--green);
 }
 .setup-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 24px;
-  padding: 30px;
+  padding: 26px 28px;
   box-shadow: 0 14px 42px #2b3d2810;
+  min-width: 0;
+}
+.setup-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.setup-card-footer {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.setup-card-footer .start-button {
+  margin-top: 0;
+}
+.setup-card-footer .settings-note {
+  margin: 10px 0 0;
+  text-align: center;
 }
 .field-label {
   display: block;
@@ -809,14 +858,26 @@ fieldset {
   min-width: 0;
 }
 .scope-picker {
-  margin-top: 22px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 0;
 }
 .scope-option {
   display: block;
   position: relative;
   cursor: pointer;
 }
-.scope-option input,
+.scope-option input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  z-index: 1;
+}
 .input-mode input,
 .picture-choice input {
   position: absolute;
@@ -826,20 +887,22 @@ fieldset {
 }
 .scope-option > span {
   display: flex;
-  align-items: center;
-  gap: 13px;
-  padding: 17px 15px;
-  min-height: 67px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 22px 24px;
+  min-height: 120px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #fffefa;
+  border-radius: 18px;
+  background: var(--surface);
   transition:
     border-color 0.16s,
     background 0.16s;
 }
 .scope-option strong {
   font-weight: 500;
-  font-size: 15px;
+  font-size: 16px;
 }
 .scope-option input:checked + span {
   border-color: var(--green);
@@ -857,12 +920,15 @@ fieldset {
 }
 .scope-all > span {
   justify-content: space-between;
-  min-height: 58px;
+  min-height: 120px;
 }
 .scope-all strong {
   font-weight: 600;
 }
 .scope-check {
+  position: absolute;
+  top: 18px;
+  right: 18px;
   opacity: 0;
   display: flex;
 }
@@ -870,10 +936,7 @@ fieldset {
   opacity: 1;
 }
 .part-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-top: 10px;
+  display: contents;
 }
 .part-number {
   font-size: 13px;
@@ -881,13 +944,112 @@ fieldset {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
 }
+.input-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.input-mode-row .input-mode {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.mic-check-button {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 8px 10px;
+  white-space: nowrap;
+}
 .input-mode {
   display: grid;
   grid-template-columns: 1fr 1fr;
   background: #f0f2ec;
   padding: 4px;
   border-radius: 10px;
-  margin: 24px 0 14px;
+  margin: 0;
+}
+.provider-mode {
+  margin: 0;
+}
+.assist-check-row {
+  margin-top: 2px;
+  color: #5b685d;
+}
+.practice-choice-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 26px 28px;
+  box-shadow: 0 14px 42px #2b3d2810;
+  min-width: 0;
+}
+.practice-choice-panel .practice-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+.practice-choice-panel .practice-choice-current {
+  min-width: 0;
+  width: 100%;
+  gap: 16px;
+}
+.practice-choice-panel .practice-choice-current img {
+  width: 116px;
+  height: 87px;
+  border-radius: 10px;
+}
+.practice-choice-panel .practice-choice-current strong {
+  font-size: 20px;
+  font-weight: 600;
+}
+.practice-choice-panel .practice-choice-actions {
+  margin-top: 0;
+  flex: 0 0 auto;
+}
+.practice-choice-params {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.practice-choice-params .part2-time-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0;
+  font-size: 14px;
+  color: #5d6b60;
+}
+.practice-choice-params .part2-time-setting select {
+  width: auto;
+  min-width: 196px;
+  padding: 9px 14px;
+}
+.practice-choice-params .picture-choice {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin: 0;
+  gap: 8px;
+}
+.practice-choice-params .picture-choice legend {
+  float: left;
+  margin: 0 auto 0 0;
+  font-size: 14px;
+  color: #5d6b60;
+  line-height: 32px;
 }
 .input-mode label {
   position: relative;
@@ -910,16 +1072,9 @@ fieldset {
 summary {
   cursor: pointer;
 }
-.setup-options > summary,
 .parent-tools > summary {
   color: #737f73;
   font-size: 13px;
-  padding: 8px 0;
-}
-.setup-options[open] {
-  padding-bottom: 12px;
-}
-.setup-options .quiet-button {
   padding: 8px 0;
 }
 .picture-choice {
@@ -1557,25 +1712,55 @@ audio {
   color: #79866e;
 }
 @media (max-width: 950px) {
-  .setup-layout {
-    gap: 36px;
+  .scope-picker {
+    display: block;
   }
-  .setup-card {
-    padding: 24px;
+  .part-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .scope-option > span {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    padding: 14px 12px;
+    min-height: 56px;
+    gap: 10px;
+    border-radius: 12px;
+  }
+  .scope-all > span {
+    justify-content: space-between;
+    min-height: 52px;
+  }
+  .scope-all .part-number {
+    display: none;
+  }
+  .scope-check {
+    position: static;
+  }
+  .scope-option strong {
+    font-size: 14px;
+  }
+  .setup-layout {
+    grid-template-columns: minmax(0, 1.05fr) minmax(310px, 0.95fr);
+    gap: 22px;
+    min-height: 0;
+  }
+  .setup-card,
+  .practice-choice-panel {
+    padding: 22px;
+  }
+  .input-mode-row {
+    flex-wrap: wrap;
+  }
+  .input-mode-row .input-mode {
+    flex-basis: 100%;
   }
   .practice-stage.with-image {
     grid-template-columns: 1fr 1fr;
     gap: 22px;
-  }
-  .part-grid {
-    gap: 8px;
-  }
-  .scope-option > span {
-    padding: 14px 11px;
-    gap: 8px;
-  }
-  .scope-option strong {
-    font-size: 14px;
   }
 }
 @media (max-width: 720px) {
@@ -1623,31 +1808,55 @@ audio {
   .practice-progress .practice-mode-status {
     margin: 0 0 16px;
   }
+  .setup-stage {
+    flex: 0 0 auto;
+    justify-content: flex-start;
+    gap: 16px;
+    margin: 0;
+    padding: 20px 0 8px;
+  }
   .setup-layout {
     display: block;
-    padding: 30px 0 8px;
+    padding: 0;
   }
   .welcome {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin: 0 0 24px;
+    margin: 0;
+    padding: 0;
   }
   .welcome h1 {
-    font-size: 33px;
-    line-height: 1.4;
+    font-size: 24px;
+    line-height: 1.3;
   }
   .voice-art {
-    transform: scale(0.48);
-    transform-origin: right center;
-    width: 150px;
+    height: 52px;
+    gap: 5px;
+    flex: 0 0 auto;
     margin: 0;
-    height: 80px;
-    gap: 7px;
-    flex: 0 0 110px;
   }
   .voice-art i {
-    min-width: 9px;
+    width: 5px;
+  }
+  .practice-choice-panel {
+    padding: 20px;
+    border-radius: 20px;
+    margin-bottom: 16px;
+  }
+  .practice-choice-panel .practice-choice-current strong {
+    font-size: 17px;
+  }
+  .practice-choice-panel .practice-choice-actions {
+    width: 100%;
+  }
+  .practice-choice-params .part2-time-setting {
+    width: 100%;
+    justify-content: space-between;
+    white-space: nowrap;
+  }
+  .practice-choice-params .part2-time-setting select {
+    min-width: 0;
   }
   .setup-card {
     padding: 22px;

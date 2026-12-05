@@ -114,7 +114,6 @@ const messages: Record<string, string> = {
     "没有得到有效转写，请先回听录音，再重试或重新作答。",
   OPENAI_TRANSCRIPTION_REQUIRED:
     "请在 API 设置中启用 OpenAI 录音转写并配置密钥。",
-  ADULT_DATA_CONFIRMATION_REQUIRED: "当前 API 录音模式仅开放成人测试。",
   GEMINI_PET_USE_NOT_VERIFIED: "Gemini 暂仅开放连接测试，请使用其他服务练习。",
   KEYSTORE_UNLOCK_FAILED: "本机密钥存储无法解密，请检查 Windows 用户账户。",
   KEYSTORE_WRITE_FAILED: "密钥加密保存失败，未改用明文存储。请重试。",

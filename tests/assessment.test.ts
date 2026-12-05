@@ -98,7 +98,6 @@ function fixture(provider: "gemini" | "openai" = "gemini", fetcher?: Fetcher) {
   );
   const created = service.create("SET-00", "fixture", "single", 2, "A", false, {
     providerMode: "api",
-    adultDataConfirmed: true,
   });
   const s = service.read(created.state.id),
     turnId = s.turnId,

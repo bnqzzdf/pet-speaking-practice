@@ -102,7 +102,6 @@ try {
     await expect(page.getByLabel("图片描述时长")).toHaveValue("180");
     if (seconds !== 180)
       await page.getByLabel("图片描述时长").selectOption(String(seconds));
-    await page.getByRole("checkbox", { name: /本次为成人测试/ }).check();
     await page.getByRole("button", { name: "开始模拟" }).click();
     await expect
       .poll(() => current()?.phase, { timeout: 15000 })
