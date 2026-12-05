@@ -1,4 +1,8 @@
 const messages: Record<string, string> = {
+  REFERENCE_TURN_UNAVAILABLE: "这条回答还没有可用的核对转写，请刷新记录后重试。",
+  REFERENCE_IN_PROGRESS: "正在生成参考回答，请稍后查看。",
+  REFERENCE_EVIDENCE_CHANGED: "回答或题目已更新，请重新生成参考回答。",
+  INVALID_RETRY_RECORDING: "录音无效或超过两分钟，请重新录制。",
   REVIEW_IN_PROGRESS: "正在准备这场练习的复习建议，请稍后查看。",
   REVIEW_ASSESSMENT_REQUIRED: "请先完成评分，再生成针对性的复习建议。",
   REVIEW_TRANSCRIPT_REQUIRED: "复习改写需要已核对的回答文字，请等待转写核对完成。",

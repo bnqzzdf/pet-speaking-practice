@@ -58,6 +58,22 @@ export function createApp(service: Service) {
   app.post("/api/records/:id/review", async (req, res) =>
     res.json(await service.assessments.generateReview(req.params.id)),
   );
+  app.get("/api/records/:id/references", (req, res) =>
+    res.json(service.answerPractice.view(req.params.id)),
+  );
+  app.post("/api/records/:id/references/:turnId", async (req, res) =>
+    res.json(await service.answerPractice.generate(req.params.id, req.params.turnId)),
+  );
+  app.post("/api/records/:id/retries/:turnId",
+    express.raw({ type: "audio/*", limit: "16mb" }), (req, res) =>
+      res.json(service.answerPractice.saveRetry(req.params.id, req.params.turnId,
+        String(req.headers["x-pet-retry-id"] ?? ""), Number(req.headers["x-pet-duration-ms"]),
+        String(req.headers["content-type"] ?? ""), req.body)),
+  );
+  app.get("/api/records/:id/retries/:retryId/audio", (req, res) => {
+    const file = service.answerPractice.retryFile(req.params.id, req.params.retryId);
+    res.type(file.mime).send(file.data);
+  });
   app.get("/api/records/:id/transcript", (req, res) => {
     const detail = records.detail(req.params.id);
     res
@@ -343,7 +359,9 @@ export function createApp(service: Service) {
             err instanceof DomainError || err instanceof ProviderError
               ? err.code
               : (err as { type?: string }).type === "entity.too.large"
-                ? _req.path.startsWith("/api/library/imports")
+                ? /^\/api\/records\/[^/]+\/retries\//.test(_req.path)
+                  ? "INVALID_RETRY_RECORDING"
+                  : _req.path.startsWith("/api/library/imports")
                   ? "IMPORT_SIZE_LIMIT"
                   : "IMAGE_SIZE_LIMIT"
                 : "INTERNAL_ERROR",

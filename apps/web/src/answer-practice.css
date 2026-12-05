@@ -1,0 +1,123 @@
+.answer-practice {
+  overflow-wrap: anywhere;
+}
+.answer-count {
+  color: var(--muted);
+  font-size: 13px;
+}
+.answer-question {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  width: 100%;
+  padding: 18px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 14px;
+}
+.answer-question > span {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.answer-question > strong {
+  flex: 1;
+  font-weight: 500;
+  line-height: 1.7;
+}
+.answer-question[aria-expanded="true"] {
+  color: var(--green-dark);
+}
+.answer-media {
+  margin: 12px 0;
+  display: grid;
+  gap: 8px;
+}
+.answer-media > span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.answer-media button {
+  justify-self: start;
+}
+.answer-media img {
+  width: 100%;
+  max-height: 400px;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #f5f5f0;
+}
+.answer-media audio,
+.answer-retry-controls audio {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.answer-partner {
+  padding: 16px;
+  border-left: 3px solid var(--line);
+}
+.answer-partner span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.answer-practice .review-reference summary {
+  cursor: pointer;
+  font-size: 14px;
+}
+.answer-practice .review-reference > p {
+  margin-top: 14px;
+}
+.answer-retry-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin: 18px 0;
+}
+.answer-retry-controls > .settings-error {
+  flex-basis: 100%;
+}
+.answer-recording {
+  color: #a34535;
+  font-variant-numeric: tabular-nums;
+}
+.answer-practice .answer-checks {
+  padding: 0;
+  list-style: none;
+}
+.answer-checks label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+}
+.answer-checks input {
+  width: auto;
+  accent-color: var(--green);
+}
+.answer-replays {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.answer-hidden {
+  padding: 20px 0;
+}
+@media (max-width: 650px) {
+  .answer-question {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 14px;
+  }
+  .answer-question > strong {
+    flex-basis: 100%;
+    order: 2;
+  }
+  .answer-question > span:last-child {
+    margin-left: auto;
+  }
+}

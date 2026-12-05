@@ -32,7 +32,7 @@ export class PracticeAssessment {
        CREATE TABLE IF NOT EXISTS assessment_reviews(session TEXT PRIMARY KEY,evidence TEXT,result TEXT)`,
     );
   }
-  private snapshot(id: string) {
+  snapshot(id: string) {
     const session = this.service.read(id),
       record = this.records.detail(id);
     const gemini = session.providerConfig?.id === "gemini";

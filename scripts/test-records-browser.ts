@@ -22,6 +22,7 @@ settings.update({
 });
 let assessmentCalls = 0;
 let reviewCalls = 0;
+let referenceCalls = 0;
 const service: Service = new Service(
   ":memory:",
   settings,
@@ -30,8 +31,9 @@ const service: Service = new Service(
       throw Error("Unexpected provider call");
     const body = JSON.parse(init!.body as string);
     const input = JSON.parse(body.contents[0].parts[0].text);
-    if (input.assessment) {
-      reviewCalls++;
+    if (input.assessment || input.task === "answer-reference") {
+      if (input.task === "answer-reference") referenceCalls++;
+      else reviewCalls++;
       if (
         body.contents[0].parts.some((p: any) =>
           p.inlineData?.mimeType.startsWith("audio/"),
@@ -86,7 +88,17 @@ const service: Service = new Service(
           candidates: [
             {
               finishReason: "STOP",
-              content: { parts: [{ text: JSON.stringify(review) }] },
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify(
+                      input.task === "answer-reference"
+                        ? review.answers[0]
+                        : review,
+                    ),
+                  },
+                ],
+              },
             },
           ],
         }),
@@ -252,15 +264,44 @@ const front = await preview({
 const browser = await chromium.launch({
   channel: process.env.PET_BROWSER_CHANNEL ?? "msedge",
   headless: true,
+  args: [
+    "--use-fake-device-for-media-stream",
+    "--use-fake-ui-for-media-stream",
+  ],
 });
 const page = await browser.newPage({
   viewport: { width: 1280, height: 1000 },
   acceptDownloads: true,
+  permissions: ["microphone"],
 });
 const errors: string[] = [];
+let expectedRetryFailure = false;
 page.on("pageerror", (e) => errors.push(e.message));
 page.on("response", (r) => {
+  if (
+    expectedRetryFailure &&
+    r.status() === 503 &&
+    r.url().includes("/retries/")
+  )
+    return;
   if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
+});
+await page.addInitScript(() => {
+  const native = navigator.mediaDevices.getUserMedia.bind(
+    navigator.mediaDevices,
+  );
+  const state = window as unknown as {
+    denyRetryMic: boolean;
+    retryStreams: MediaStream[];
+  };
+  state.retryStreams = [];
+  navigator.mediaDevices.getUserMedia = async (constraints) => {
+    if (state.denyRetryMic)
+      throw new DOMException("Test denial", "NotAllowedError");
+    const stream = await native(constraints);
+    state.retryStreams.push(stream);
+    return stream;
+  };
 });
 try {
   await page.goto("http://127.0.0.1:5174/#/records");
@@ -280,6 +321,112 @@ try {
     page.getByRole("button", { name: "直接评分", exact: true }),
   ).toBeEnabled();
   expect(assessmentCalls).toBe(0);
+  const reference = page.getByRole("region", {
+    name: "逐题参考与改进",
+    exact: true,
+  });
+  await reference
+    .getByRole("button", { name: "查看参考与改进", exact: true })
+    .click();
+  expect(referenceCalls).toBe(0);
+  await reference
+    .getByRole("button", { name: "生成本题参考", exact: true })
+    .click();
+  await expect(reference.locator(".review-improved p")).toContainText(
+    "children playing football outside",
+  );
+  expect(assessmentCalls).toBe(0);
+  expect(referenceCalls).toBe(1);
+  await expect(reference.locator(".review-reference")).not.toHaveAttribute(
+    "open",
+    "",
+  );
+  await reference.locator(".review-reference summary").click();
+  await expect(reference.locator(".review-reference p")).toBeVisible();
+  await reference
+    .getByRole("button", { name: "查看本题原图", exact: true })
+    .click();
+  await expect(reference.getByAltText("查看本题原图")).toBeVisible();
+  await reference.screenshot({ path: `${output}/reference.png` });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await reference.screenshot({ path: `${output}/reference-mobile.png` });
+  if (
+    await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+  )
+    throw Error("Reference mobile overflow");
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.evaluate(() => {
+    (window as unknown as { denyRetryMic: boolean }).denyRetryMic = true;
+  });
+  await reference
+    .getByRole("button", { name: "再答一次", exact: true })
+    .click();
+  await expect(reference.getByRole("alert")).toHaveText(
+    "请允许麦克风访问后再试。",
+  );
+  await expect(
+    reference.getByRole("button", { name: "收起", exact: true }),
+  ).toBeEnabled();
+  await page.evaluate(() => {
+    (window as unknown as { denyRetryMic: boolean }).denyRetryMic = false;
+  });
+  await reference
+    .getByRole("button", { name: "再答一次", exact: true })
+    .click();
+  await expect(reference.getByRole("status")).toContainText("录音中");
+  await expect(reference.locator(".review-improved")).toHaveCount(0);
+  await expect(reference.getByAltText("查看本题原图")).toBeVisible();
+  await expect(reference.getByRole("status")).toContainText("0:01", {
+    timeout: 5000,
+  });
+  expectedRetryFailure = true;
+  await page.route(
+    "**/api/records/*/retries/*",
+    (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "INTERNAL_ERROR" }),
+      }),
+    { times: 1 },
+  );
+  await reference
+    .getByRole("button", { name: "完成并保存", exact: true })
+    .click();
+  await expect(reference.getByRole("alert")).toContainText("录音尚未保存");
+  expectedRetryFailure = false;
+  await expect(reference.getByLabel("尚未保存的重练录音")).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      (window as unknown as { retryStreams: MediaStream[] }).retryStreams.every(
+        (s) => s.getTracks().every((t) => t.readyState === "ended"),
+      ),
+    ),
+  ).toBe(true);
+  await reference
+    .getByRole("button", { name: "重试保存", exact: true })
+    .click();
+  await expect(
+    reference.getByRole("button", { name: "第 1 次重练", exact: false }),
+  ).toBeVisible();
+  await reference
+    .getByRole("button", { name: "第 1 次重练", exact: false })
+    .click();
+  await expect(
+    reference.getByLabel("第 1 次重练", { exact: false }),
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      reference
+        .getByLabel("第 1 次重练", { exact: false })
+        .evaluate((node) => (node as HTMLAudioElement).readyState),
+    )
+    .toBeGreaterThanOrEqual(1);
+  await reference.screenshot({ path: `${output}/reference-retry.png` });
+  expect(referenceCalls).toBe(1);
+  await reference
+    .getByRole("button", { name: "查看参考与改进", exact: true })
+    .click();
   await page.getByRole("button", { name: "直接评分", exact: true }).click();
   await expect(
     page.getByText("能够清楚描述图片中的活动。", { exact: true }),
@@ -375,6 +522,16 @@ try {
   )
     throw Error("Mobile horizontal overflow");
   await page.reload();
+  await reference
+    .getByRole("button", { name: "查看参考与改进", exact: true })
+    .click();
+  await expect(reference.locator(".review-improved p")).toContainText(
+    "children playing football outside",
+  );
+  await expect(
+    reference.getByRole("button", { name: "第 1 次重练", exact: false }),
+  ).toBeVisible();
+  expect(referenceCalls).toBe(1);
   await expect(candidate).toBeVisible();
   await expect(page.getByText("3.5 / 5", { exact: true })).toBeVisible();
   expect(assessmentCalls).toBe(1);
@@ -411,7 +568,7 @@ try {
   await expect(page.locator(".record-card")).toHaveCount(3);
   if (errors.length) throw Error(errors.join("\n"));
   console.log(
-    "PASS: direct audio assessment, personalized review examples and drills, review download and persistence, saved scores after reload, timestamp replay, library filters, persistent detail route, picture, inline playback, original audio download, WAV assessment ZIP, Markdown, mobile layout and practice navigation; no real API calls.",
+    "PASS: independent per-answer references before scoring, folded examples, desktop/mobile comparison, microphone denial recovery, hidden samples while recording, failed-save recovery, released microphone, persisted retry playback without extra model calls; existing assessment, review, exports and navigation also pass. No real API calls.",
   );
 } catch (e) {
   await page.screenshot({ path: `${output}/failure.png`, fullPage: true });

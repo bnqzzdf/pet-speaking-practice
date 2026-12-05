@@ -19,6 +19,7 @@ import {
 import { validatePartner } from "../../packages/ai-adapters/index.ts";
 import { ConversationStore } from "./conversation.ts";
 import { PracticeAssessment } from "./assessment.ts";
+import { AnswerPractice } from "./answer-practice.ts";
 import {
   transcribeGemini,
   pcmWav,
@@ -47,6 +48,7 @@ export class Service {
   providers: ProviderSettingsStore;
   conversations: ConversationStore;
   assessments: PracticeAssessment;
+  answerPractice: AnswerPractice;
   private processing = new Set<string>();
   private feedbackBusy = new Set<string>();
   constructor(
@@ -119,6 +121,7 @@ export class Service {
       this.providers,
     );
     this.assessments = new PracticeAssessment(this, fetcher);
+    this.answerPractice = new AnswerPractice(this);
     for (const row of this.db
       .prepare("SELECT state FROM sessions WHERE deleted=0")
       .all() as { state: string }[]) {
@@ -973,6 +976,8 @@ export class Service {
       this.db.prepare("DELETE FROM feedback WHERE session=?").run(id);
       this.db.prepare("DELETE FROM assessments WHERE session=?").run(id);
       this.db.prepare("DELETE FROM assessment_reviews WHERE session=?").run(id);
+      this.db.prepare("DELETE FROM answer_references WHERE session=?").run(id);
+      this.db.prepare("DELETE FROM answer_retries WHERE session=?").run(id);
       this.db.prepare("DELETE FROM provider_attempts WHERE session=?").run(id);
       this.db.prepare("DELETE FROM events WHERE session=?").run(id);
       this.conversations.delete(id);
