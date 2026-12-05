@@ -18,6 +18,10 @@ export interface LibraryQuestion {
   optionImages?: string[];
   compositionKey?: string;
 }
+export type Part3Draft = Pick<
+  LibraryQuestion,
+  "title" | "situation" | "goal" | "options"
+>;
 export interface LibrarySetSummary {
   id: string;
   title: string;

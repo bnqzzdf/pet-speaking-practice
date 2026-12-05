@@ -351,6 +351,12 @@ export class ProviderSettingsStore {
     if (!key) throw new ProviderError("PROVIDER_KEY_REQUIRED");
     return { id: locked.id, model: locked.model, key };
   }
+  geminiImageConfig() {
+    this.assertEnabled();
+    const key = this.key("gemini");
+    if (!key) throw new ProviderError("PART3_GEMINI_KEY_REQUIRED");
+    return { id: "gemini" as const, model: this.settings.models.gemini, key };
+  }
   transcriptionKey(locked: LockedProvider) {
     this.config(locked);
     const provider = locked.transcriptionProvider ?? "openai";

@@ -304,6 +304,9 @@ export function createApp(service: Service) {
       .all(r.id) as { data: Uint8Array }[];
     res.type(r.mime).send(Buffer.concat(rows.map((x) => Buffer.from(x.data))));
   });
+  app.use("/api", (_req, res) =>
+    res.status(404).json({ error: "LOCAL_API_ROUTE_UNAVAILABLE" }),
+  );
   app.use(
     (
       err: Error,

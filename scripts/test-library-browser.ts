@@ -41,7 +41,35 @@ settings.update({
   keys: { gemini: "fake-library-browser" },
 });
 let calls = 0;
-const service = new Service(":memory:", settings, async () => {
+let draftCalls = 0;
+const service = new Service(":memory:", settings, async (url, init) => {
+  if (String(url).endsWith(":generateContent")) {
+    draftCalls++;
+    const body = JSON.parse(String(init?.body));
+    expect(body.contents[0].parts.at(-1).inlineData).toEqual({
+      mimeType: "image/png",
+      data: picture.toString("base64"),
+    });
+    return Response.json({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  title: "A day in town",
+                  situation: "A group of students is visiting your town.",
+                  goal: "Talk together and decide which activity is best.",
+                  options: ["visiting a museum", "having a picnic"],
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    });
+  }
   calls++;
   return new Response(
     JSON.stringify({
@@ -372,17 +400,43 @@ try {
   await page
     .getByLabel("任务情境（英文）")
     .fill("A friend is visiting your town.");
+  expect(draftCalls).toBe(0);
+  await page.getByRole("button", { name: "用 Gemini 补全题目" }).click();
+  await expect(page.getByText("草稿已填入。", { exact: false })).toBeVisible();
+  expect(draftCalls).toBe(1);
+  expect(service.library.list().some((q) => q.title === "浏览器测试讨论")).toBe(
+    false,
+  );
+  await expect(page.getByLabel("题名", { exact: true })).toHaveValue(
+    "浏览器测试讨论",
+  );
+  await expect(page.getByLabel("任务情境（英文）")).toHaveValue(
+    "A friend is visiting your town.",
+  );
+  await expect(page.getByLabel("讨论目标（英文）")).toHaveValue(
+    "Talk together and decide which activity is best.",
+  );
+  await expect(page.getByLabel("考官台词（英文）")).toHaveValue(
+    /A friend is visiting your town\..*Talk together and decide which activity is best\./,
+  );
+  for (const [i, text] of ["visiting a museum", "having a picnic"].entries()) {
+    await expect(
+      page.getByRole("textbox", { name: `选项 ${i + 1}`, exact: true }),
+    ).toHaveValue(text);
+  }
   await page
     .getByLabel("讨论目标（英文）")
     .fill("Decide which activity is best.");
-  for (const [i, text] of ["visiting a museum", "having a picnic"].entries()) {
-    await page
-      .getByRole("button", { name: "＋ 添加选项", exact: true })
-      .click();
-    await page
-      .getByRole("textbox", { name: `选项 ${i + 1}`, exact: true })
-      .fill(text);
-  }
+  await expect(page.getByLabel("考官台词（英文）")).toHaveValue(
+    /Decide which activity is best\./,
+  );
+  await page.getByLabel("考官台词（英文）").fill("Please talk together.");
+  await page
+    .getByLabel("讨论目标（英文）")
+    .fill("Decide which activity your friend would enjoy most.");
+  await expect(page.getByLabel("考官台词（英文）")).toHaveValue(
+    "Please talk together.",
+  );
   await page.getByRole("button", { name: "填入句式模板", exact: true }).click();
   await page.getByText("用选项图片自动排版", { exact: true }).click();
   for (const i of [1, 2]) {

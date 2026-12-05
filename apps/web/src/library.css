@@ -279,6 +279,9 @@
   max-height: 540px;
   object-fit: contain;
 }
+.library-upload-actions {
+  justify-content: center;
+}
 .library-image-empty {
   color: var(--muted);
   padding: 50px 15px;

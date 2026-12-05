@@ -1,5 +1,6 @@
 import express from "express";
 import { createSession, DomainError } from "../../packages/exam-core/index.ts";
+import { generatePart3Draft } from "../../packages/ai-adapters/part3-draft.ts";
 import type { Service } from "./service.ts";
 import { LibraryTransfer } from "./library-transfer.ts";
 import { readFileSync } from "node:fs";
@@ -142,6 +143,21 @@ export function libraryRoutes(service: Service) {
   router.post("/questions", (req, res) =>
     res.status(201).json(service.library.save(req.body)),
   );
+  router.post("/questions/part3-draft", async (req, res) => {
+    const assetId = req.body?.assetId;
+    if (typeof assetId !== "string" || !assetId || assetId.length > 100)
+      throw new DomainError("ASSET_UNAVAILABLE", 404);
+    const config = service.providers.geminiImageConfig();
+    const stamp = service.providers.stamp();
+    const asset = service.library.asset(assetId);
+    const draft = await generatePart3Draft(
+      config,
+      { id: "picture-card", mimeType: asset.mime, data: asset.data },
+      service.fetcher,
+    );
+    service.providers.assertStamp(stamp);
+    res.json(draft);
+  });
   router.put("/questions/:id", (req, res) =>
     res.json(service.library.save(req.body, req.params.id)),
   );

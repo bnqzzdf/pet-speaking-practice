@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   LibraryQuestion,
   LibrarySetSummary,
+  Part3Draft,
   SpeechPlan,
   SpeechJob,
 } from "../../../packages/api-contracts/library";
@@ -34,6 +35,9 @@ const jobNames = {
 };
 const p2Template =
   "Now I'd like you to talk on your own about something. Here is a photograph. Please tell us what you can see in the photograph.";
+function part3Intro(situation: string, goal: string) {
+  return `Now, in this part of the test you're going to talk about something together. ${situation.trim()} Here are some ideas. ${goal.trim()} All right? Now, talk together.`;
+}
 const empty = (part: 1 | 2 | 3 | 4): Question => ({
   id: "",
   version: 1,
@@ -132,7 +136,13 @@ export function LibraryPage({
     [captions, setCaptions] = useState(false);
   const [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
-    [busy, setBusy] = useState(false);
+    [actionBusy, setBusy] = useState(false);
+  const [part3DraftStatus, setPart3DraftStatus] = useState<{
+    kind: "pending" | "ready" | "error";
+    message?: string;
+  } | null>(null);
+  const generatingPart3 = part3DraftStatus?.kind === "pending";
+  const busy = actionBusy || generatingPart3;
   const [plan, setPlan] = useState<{
     data: Plan;
     scope: object;
@@ -201,6 +211,7 @@ export function LibraryPage({
     editReturn.current = q.id ? window.scrollY : 0;
     setSetEditing(undefined);
     setEditing(structuredClone(q));
+    setPart3DraftStatus(null);
     setNotice("");
   }
   useLayoutEffect(() => {
@@ -211,7 +222,17 @@ export function LibraryPage({
       ?.focus({ preventScroll: true });
   }, [editing?.id, editing?.part]);
   function update(patch: Partial<Question>) {
-    setEditing((q) => (q ? { ...q, ...patch } : q));
+    setEditing((q) => {
+      if (!q) return q;
+      const next = { ...q, ...patch };
+      if (
+        q.part === 3 &&
+        (patch.situation !== undefined || patch.goal !== undefined) &&
+        q.intro === part3Intro(q.situation, q.goal)
+      )
+        next.intro = part3Intro(next.situation, next.goal);
+      return next;
+    });
   }
   async function save(q: Question, close = true) {
     const result = await api(
@@ -237,6 +258,35 @@ export function LibraryPage({
     if (image.size > 10 * 1024 * 1024) throw Error("图片不能超过 10 MB。");
     const result = await api("/assets", image);
     update({ assetId: result.id, optionImages: [], compositionKey: "" });
+    setPart3DraftStatus(null);
+  }
+  async function generatePart3(assetId: string) {
+    if (busy) return;
+    setError("");
+    setPart3DraftStatus({ kind: "pending" });
+    try {
+      const draft: Part3Draft = await api("/questions/part3-draft", {
+        assetId,
+      });
+      setEditing((q) => {
+        if (!q || q.part !== 3 || q.id || q.assetId !== assetId) return q;
+        const situation = q.situation.trim() ? q.situation : draft.situation;
+        const goal = q.goal.trim() ? q.goal : draft.goal;
+        return {
+          ...q,
+          title: q.title.trim() ? q.title : draft.title,
+          situation,
+          goal,
+          options: q.options.some((option) => option.trim())
+            ? q.options
+            : draft.options,
+          intro: q.intro.trim() ? q.intro : part3Intro(situation, goal),
+        };
+      });
+      setPart3DraftStatus({ kind: "ready" });
+    } catch (e) {
+      setPart3DraftStatus({ kind: "error", message: (e as Error).message });
+    }
   }
   async function prepare(scope: object, force = false) {
     setPlan({ data: await api("/speech/plan", scope), scope, force });
@@ -328,6 +378,18 @@ export function LibraryPage({
         q.intro === preview.intro &&
         q.followup === preview.followup,
     );
+  const canGeneratePart3 =
+    editing?.part === 3 &&
+    !editing.id &&
+    !!editing.assetId &&
+    !editing.compositionKey;
+  const needsPart3Draft =
+    canGeneratePart3 &&
+    (!editing.title.trim() ||
+      !editing.situation.trim() ||
+      !editing.goal.trim() ||
+      !editing.intro.trim() ||
+      !editing.options.some((option) => option.trim()));
   return (
     <main className="app-shell library-shell">
       <SiteHeader>
@@ -458,7 +520,7 @@ export function LibraryPage({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void action(() => save(editing));
+              if (!busy) void action(() => save(editing));
             }}
           >
             <div
@@ -478,7 +540,8 @@ export function LibraryPage({
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={(e) => {
                       e.preventDefault();
-                      void action(() => upload(e.dataTransfer.files[0]));
+                      if (!busy)
+                        void action(() => upload(e.dataTransfer.files[0]));
                     }}
                     onPaste={(e) => {
                       const image = [...e.clipboardData.files].find((f) =>
@@ -486,19 +549,43 @@ export function LibraryPage({
                       );
                       if (image) {
                         e.preventDefault();
-                        void action(() => upload(image));
+                        if (!busy) void action(() => upload(image));
                       }
                     }}
                   >
                     <AssetImage id={editing.assetId} title={editing.title} />
-                    <button
-                      type="button"
-                      className="outline-button"
-                      disabled={busy}
-                      onClick={() => file.current?.click()}
-                    >
-                      {editing.assetId ? "更换图片" : "上传图片"}
-                    </button>
+                    <div className="library-actions library-upload-actions">
+                      <button
+                        type="button"
+                        className="outline-button"
+                        disabled={busy}
+                        onClick={() => file.current?.click()}
+                      >
+                        {editing.assetId ? "更换图片" : "上传图片"}
+                      </button>
+                      {canGeneratePart3 && (
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={busy || !needsPart3Draft}
+                          onClick={() => void generatePart3(editing.assetId)}
+                        >
+                          {generatingPart3
+                            ? "正在识别图卡…"
+                            : "用 Gemini 补全题目"}
+                        </button>
+                      )}
+                    </div>
+                    {canGeneratePart3 && part3DraftStatus?.kind === "ready" && (
+                      <span role="status" className="library-hint">
+                        草稿已填入。请对照题图核对选项和考官台词，再保存。
+                      </span>
+                    )}
+                    {canGeneratePart3 && part3DraftStatus?.kind === "error" && (
+                      <div role="alert" className="error">
+                        {part3DraftStatus.message}
+                      </div>
+                    )}
                     <span className="library-hint">
                       JPG / PNG / WebP · 最大 10 MB
                     </span>
@@ -511,7 +598,7 @@ export function LibraryPage({
                       onChange={(e) => {
                         const image = e.target.files?.[0];
                         e.target.value = "";
-                        void action(() => upload(image));
+                        if (!busy) void action(() => upload(image));
                       }}
                     />
                   </div>
@@ -617,7 +704,7 @@ export function LibraryPage({
                         intro:
                           editing.part === 2
                             ? p2Template
-                            : `Now, in this part of the test you're going to talk about something together. ${editing.situation.trim()} Here are some ideas. ${editing.goal.trim()} All right? Now, talk together.`,
+                            : part3Intro(editing.situation, editing.goal),
                       })
                     }
                   >
@@ -665,6 +752,7 @@ export function LibraryPage({
               <button
                 type="button"
                 className="quiet-button"
+                disabled={generatingPart3}
                 onClick={() => {
                   setPreview(editing);
                   setCaptions(false);
@@ -897,6 +985,7 @@ export function LibraryPage({
                 </button>
                 <button
                   className="quiet-button"
+                  disabled={generatingPart3}
                   onClick={() => {
                     setEditing(null);
                     setSetEditing(s);
@@ -1004,6 +1093,7 @@ export function LibraryPage({
                         准备语音
                       </button>
                       <button
+                        disabled={generatingPart3}
                         onClick={() =>
                           edit({
                             ...q,

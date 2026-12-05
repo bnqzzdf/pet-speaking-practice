@@ -11,7 +11,11 @@ const messages: Record<string, string> = {
     "评分材料超过 14 MB，请导出后交给支持大文件的模型评分。",
   ASSESSMENT_AUDIO_UNSUPPORTED:
     "当前服务无法读取录音，请使用支持音频输入的 Gemini 模型。",
+  PART3_GEMINI_KEY_REQUIRED: "请在 API 设置中填写 Gemini 密钥。",
+  PART3_IMAGE_UNREADABLE: "未能识别至少两个讨论选项，请换一张清晰的完整图卡。",
   LOCAL_LIBRARY_REQUIRED: "请从本机题库页面访问。",
+  LOCAL_API_ROUTE_UNAVAILABLE: "当前本地服务缺少此接口，请重启口语练习服务后重试。",
+  LOCAL_API_INVALID_RESPONSE: "本地服务返回异常，请检查口语练习服务是否已启动，再重试。",
   IMAGE_SIZE_LIMIT: "图片超过 10 MB，请缩小后重试。",
   IMAGE_FORMAT_INVALID: "请选择 JPG、PNG 或 WebP 图片。",
   IMAGE_DECODE_FAILED: "图片无法解码或超过 2500 万像素，请更换图片。",
