@@ -83,6 +83,21 @@ const service: Service = new Service(
           },
         ],
       };
+      const target = input.turns?.[0];
+      const part3Answer = {
+        turnId: target?.id,
+        strength: "你接住了搭档关于乘车的话题。",
+        improvedAnswer:
+          "I agree. The bus is cheaper, so we could save some money.",
+        referenceAnswer:
+          "Yes, the bus is cheaper and convenient. Shall we choose it?",
+        whyBetter: "接住搭档的观点，再补充一个选择公交车的理由。",
+        corrections: [],
+        phrases: [],
+        retryTask: "用自己的话接住搭档的发言，并补充一个理由。",
+        selfCheck: ["有没有回应搭档？", "有没有给出理由？"],
+      };
+      const answer = target?.part === 3 ? part3Answer : review.answers[0];
       return new Response(
         JSON.stringify({
           candidates: [
@@ -93,7 +108,7 @@ const service: Service = new Service(
                   {
                     text: JSON.stringify(
                       input.task === "answer-reference"
-                        ? review.answers[0]
+                        ? answer
                         : review,
                     ),
                   },
@@ -205,7 +220,9 @@ const other = service.create("SET-01", "test", "single", 1, "A", true),
 old.phase = "FINISHED";
 old.endedEarly = true;
 service.save(old);
-const discussion = service.create("SET-00", "test", "single", 3, "A", true),
+const discussion = service.create("SET-00", "test", "single", 3, "A", false, {
+    providerMode: "api",
+  }),
   pair = service.read(discussion.state.id),
   task = service.pack(pair).p3;
 pair.phase = "PROMPT";
@@ -221,7 +238,7 @@ for (const [index, text] of [
     status: "answered",
     text,
     recordingIds: [],
-    synthetic: true,
+    synthetic: false,
     excluded: false,
     followup: false,
   });
@@ -559,6 +576,38 @@ try {
   });
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.screenshot({ path: `${output}/discussion.png`, fullPage: true });
+  await reference.getByRole("button", { name: "查看参考与改进", exact: true }).click();
+  const rounds = reference.getByRole("region", { name: "Part 3 讨论" });
+  const opening = rounds.getByRole("button", { name: "第 1 轮", exact: true });
+  const reply = rounds.getByRole("button", { name: /第 2 轮 Yes, it is cheaper/ });
+  await expect(rounds).not.toContainText(task.intro);
+  await expect(opening).toHaveAttribute("aria-expanded", "true");
+  await expect(rounds.getByText("搭档刚才说")).toHaveCount(0);
+  await expect(rounds.getByRole("button", { name: "查看题图" })).toHaveCount(1);
+  await rounds.getByRole("button", { name: "查看题图" }).click();
+  await expect(rounds.getByAltText("查看题图")).toBeVisible();
+  await reply.click();
+  await expect(rounds.getByAltText("查看题图")).toBeVisible();
+  await expect(rounds.locator(".answer-partner")).toContainText("I agree. The bus is convenient.");
+  await rounds.getByRole("button", { name: "收起题图" }).click();
+  await expect(rounds.getByAltText("查看题图")).toHaveCount(0);
+  await rounds.getByRole("button", { name: "生成这轮参考" }).click();
+  await expect(rounds.locator(".review-improved")).toContainText("we could save some money");
+  await expect(rounds.locator(".review-reference")).toHaveCount(0);
+  await expect(rounds.getByRole("button", { name: "再答一次" })).toBeVisible();
+  await reference.screenshot({ path: `${output}/part3-reference.png` });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await reference.screenshot({ path: `${output}/part3-reference-mobile.png` });
+  if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth))
+    throw Error("Part 3 reference mobile overflow");
+  await rounds.getByRole("button", { name: "再答一次" }).click();
+  await expect(rounds.getByRole("status")).toContainText("录音中");
+  await expect(rounds.locator(".review-improved")).toHaveCount(0);
+  await expect(rounds.getByText("用自己的话接住搭档的发言，并补充一个理由。")).toBeVisible();
+  await expect(rounds.getByRole("status")).toContainText("0:01", { timeout: 5000 });
+  await rounds.getByRole("button", { name: "完成并保存" }).click();
+  await expect(rounds.getByRole("button", { name: /第 1 次重练/ })).toBeVisible();
+  expect(referenceCalls).toBe(2);
   await page.getByRole("link", { name: "全部练习记录", exact: false }).click();
   await page.getByRole("link", { name: "返回练习", exact: true }).click();
   await expect(

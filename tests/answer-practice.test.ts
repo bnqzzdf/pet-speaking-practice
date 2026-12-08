@@ -190,7 +190,10 @@ test("Part 3 reference includes actual preceding dialogue but never future partn
       text: "What do you think about walking?",
       createdAt: 1,
     });
-    s.turns.push({ ...s.turns[0], id: "answer-response" });
+    s.turns.push(
+      { ...s.turns[0], id: "answer-response" },
+      { ...s.turns[0], id: "answer-followup" },
+    );
     f.service.save(s);
     f.service.conversations.put(f.id, {
       ...entry,
@@ -205,7 +208,11 @@ test("Part 3 reference includes actual preceding dialogue but never future partn
       s.id,
       "answer-response",
     );
-    assert.equal(view.turns[1].partnerText, "What do you think about walking?");
+    assert.ok(view.turns.every((turn) => turn.questionId === s.cardId));
+    assert.deepEqual(
+      view.turns.map((turn) => turn.partnerText),
+      [null, "What do you think about walking?", null],
+    );
     assert.ok(f.calls[0].input.context.some((e: any) => e.id === "before"));
     assert.ok(!f.calls[0].input.context.some((e: any) => e.id === "future"));
   } finally {

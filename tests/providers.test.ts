@@ -148,6 +148,73 @@ test("structured response diagnostics identify invalid fields without recording 
   );
 });
 
+test("Gemini diagnostics distinguish output limits, prompt blocking, and HTTP rate limits", async () => {
+  const config = { id: "gemini", model: "fixture", key: "secret" } as const;
+  const schema = z.object({ ok: z.boolean() });
+  const base = {
+    stage: "gemini-generation",
+    model: "fixture",
+    thinkingLevel: "default",
+    maxOutputTokens: 5000,
+  };
+  const cases = [
+    {
+      response: json({
+        candidates: [
+          { finishReason: "MAX_TOKENS", finishMessage: "private text" },
+        ],
+        usageMetadata: { thoughtsTokenCount: 5000, promptTokenCount: 8000 },
+      }),
+      code: "PROVIDER_REFUSED_OR_INCOMPLETE",
+      retryable: false,
+      diagnostics: {
+        ...base,
+        candidateCount: 1,
+        finishReason: "MAX_TOKENS",
+        thoughtsTokenCount: 5000,
+        promptTokenCount: 8000,
+      },
+    },
+    {
+      response: json({
+        promptFeedback: {
+          blockReason: "SAFETY",
+          blockReasonMessage: "private text",
+        },
+        usageMetadata: { promptTokenCount: "private text" },
+      }),
+      code: "PROVIDER_REFUSED_OR_INCOMPLETE",
+      retryable: false,
+      diagnostics: {
+        ...base,
+        candidateCount: 0,
+        finishReason: "MISSING",
+        promptBlockReason: "SAFETY",
+      },
+    },
+    {
+      response: json({ error: { message: "private text" } }, 429),
+      code: "PROVIDER_RATE_LIMIT",
+      retryable: true,
+      diagnostics: { stage: "provider-http", upstreamStatus: 429 },
+    },
+  ];
+  for (const { response, code, retryable, diagnostics } of cases) {
+    await assert.rejects(
+      requestJson(config, "fixture", {}, schema, async () => response, 1000, {
+        maxOutputTokens: 5000,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof ProviderError);
+        assert.equal(error.code, code);
+        assert.equal(error.retryable, retryable);
+        assert.deepEqual(error.diagnostics, diagnostics);
+        return true;
+      },
+    );
+  }
+});
+
 test("three providers use distinct official endpoints and enforce completion contracts", async () => {
   const schema = z.object({ ok: z.literal(true) }).strict();
   for (const id of ["openai", "deepseek", "gemini"] as const) {

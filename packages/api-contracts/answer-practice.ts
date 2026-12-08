@@ -9,6 +9,7 @@ export interface AnswerRetry {
 export interface AnswerPracticeTurn {
   id: string;
   part: number;
+  questionId: string;
   questionText: string;
   originalAnswer: string;
   partnerText: string | null;

@@ -48,6 +48,16 @@ export class AnswerPractice {
             (e) => e.id === t.id && e.role === "candidate",
           );
           const entry = record.entries[entryIndex];
+          const previousTurn =
+            t.part === 3
+              ? record.entries.slice(0, entryIndex).findLast(
+                  (e) =>
+                    e.part === 3 &&
+                    e.questionId === entry?.questionId &&
+                    (e.role === "candidate" ||
+                      (e.role === "partner" && e.status === "completed")),
+                )
+              : undefined;
           const row = this.service.db
             .prepare(
               "SELECT evidence,result FROM answer_references WHERE session=? AND turn=?",
@@ -56,20 +66,11 @@ export class AnswerPractice {
           return {
             id: t.id,
             part: t.part,
+            questionId: entry?.questionId ?? "",
             questionText: t.questionText,
             originalAnswer: t.text,
             partnerText:
-              t.part === 3
-                ? (record.entries
-                    .slice(0, entryIndex)
-                    .findLast(
-                      (e) =>
-                        e.role === "partner" &&
-                        e.part === 3 &&
-                        e.questionId === entry?.questionId &&
-                        e.status === "completed",
-                    )?.text ?? null)
-                : null,
+              previousTurn?.role === "partner" ? previousTurn.text : null,
             image:
               record.assets.find(
                 (a) => a.kind === "image" && a.part === t.part,

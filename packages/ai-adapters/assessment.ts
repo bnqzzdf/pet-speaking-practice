@@ -186,7 +186,7 @@ export async function generateAssessment(
           assessmentSchema,
           fetcher,
           90_000,
-          { media, maxOutputTokens: 5000 },
+          { media, maxOutputTokens: null },
         ),
       );
       return validateAssessment(result, input, media);

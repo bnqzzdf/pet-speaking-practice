@@ -330,6 +330,10 @@ test("direct scoring uses saved audio, transcript and image without exporting or
       null,
     );
     assert.equal(result.report?.officialScorePrediction, null);
+    assert.equal(
+      Object.hasOwn(f.bodies[0].generationConfig, "maxOutputTokens"),
+      false,
+    );
     const parts = f.bodies[0].contents[0].parts;
     const input = JSON.parse(parts[0].text);
     assert.equal(input.turns.length, 1);
@@ -363,6 +367,7 @@ test("text providers score supported dimensions without uploading audio or inven
     assert.deepEqual(input.turns[0].audio, []);
     assert.deepEqual(input.images, []);
     assert.equal(f.bodies[0].store, false);
+    assert.equal(Object.hasOwn(f.bodies[0], "max_output_tokens"), false);
     assert.ok(!JSON.stringify(f.bodies).includes(wav.toString("base64")));
   } finally {
     f.service.db.close();

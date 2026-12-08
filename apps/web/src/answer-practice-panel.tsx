@@ -23,12 +23,15 @@ function SavedMedia({
   path,
   label,
   image = false,
+  hideLabel,
 }: {
   path: string;
   label: string;
   image?: boolean;
+  hideLabel?: string;
 }) {
   const [url, setUrl] = useState("");
+  const [shown, setShown] = useState(true);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -67,7 +70,18 @@ function SavedMedia({
           {loading ? "正在读取…" : label}
         </button>
       ) : image ? (
-        <img src={url} alt={label} />
+        <>
+          {hideLabel && (
+            <button
+              className="quiet-button"
+              aria-expanded={shown}
+              onClick={() => setShown(!shown)}
+            >
+              {shown ? hideLabel : label}
+            </button>
+          )}
+          {shown && <img src={url} alt={label} />}
+        </>
       ) : (
         <>
           <span>{label}</span>
@@ -345,9 +359,29 @@ function AnswerCard({
 }) {
   const [hidden, setHidden] = useState(false);
   const answer = turn.reference;
+  const discussion = turn.part === 3;
+  const originalAudio = turn.recordings.map((a, i) => (
+    <SavedMedia
+      key={a.id}
+      path={`${base(sessionId)}/files/${encodeURIComponent(a.id)}`}
+      label={`回听原回答${turn.recordings.length > 1 ? ` · 片段 ${i + 1}` : ""}`}
+    />
+  ));
+  const originalAnswer = (
+    <div>
+      <h4>我的回答</h4>
+      <blockquote lang="en">{turn.originalAnswer}</blockquote>
+      {originalAudio}
+    </div>
+  );
+  const generate = (
+    <button className="primary" disabled={busy} onClick={onGenerate}>
+      {busy ? "正在生成…" : discussion ? "生成这轮参考" : "生成本题参考"}
+    </button>
+  );
   return (
     <div className="review-answer-body">
-      {turn.image && (
+      {!discussion && turn.image && (
         <SavedMedia
           key={turn.image.id}
           path={`${base(sessionId)}/files/${encodeURIComponent(turn.image.id)}`}
@@ -372,34 +406,37 @@ function AnswerCard({
             查看参考与改进
           </button>
         </div>
+      ) : discussion ? (
+        <>
+          <div
+            className={
+              answer
+                ? "review-answer-grid"
+                : "review-answer-grid answer-original-only"
+            }
+          >
+            {originalAnswer}
+            {answer && (
+              <div className="review-improved">
+                <h4>这轮参考</h4>
+                <p lang="en">{answer.improvedAnswer}</p>
+              </div>
+            )}
+          </div>
+          {answer ? (
+            <p className="answer-discussion-note">{answer.whyBetter}</p>
+          ) : (
+            generate
+          )}
+        </>
       ) : (
         <>
           {answer && <p className="review-strength">{answer.strength}</p>}
           <div className="review-answer-grid">
-            <div>
-              <h4>我的回答</h4>
-              <blockquote lang="en">{turn.originalAnswer}</blockquote>
-              {turn.recordings.map((a, i) => (
-                <SavedMedia
-                  key={a.id}
-                  path={`${base(sessionId)}/files/${encodeURIComponent(a.id)}`}
-                  label={`回听原回答${turn.recordings.length > 1 ? ` · 片段 ${i + 1}` : ""}`}
-                />
-              ))}
-            </div>
+            {originalAnswer}
             <div className="review-improved">
               <h4>试着这样改</h4>
-              {answer ? (
-                <p lang="en">{answer.improvedAnswer}</p>
-              ) : (
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={onGenerate}
-                >
-                  {busy ? "正在生成…" : "生成本题参考"}
-                </button>
-              )}
+              {answer ? <p lang="en">{answer.improvedAnswer}</p> : generate}
             </div>
           </div>
           {answer && (
@@ -441,9 +478,15 @@ function AnswerCard({
         </>
       )}
       {answer && (
-        <div className="review-retry">
-          <h4>合上答案再说一次</h4>
-          <p>{answer.retryTask}</p>
+        <div
+          className={
+            discussion && !hidden
+              ? "review-retry answer-retry-action"
+              : "review-retry"
+          }
+        >
+          {!discussion && <h4>合上答案再说一次</h4>}
+          {(!discussion || hidden) && <p>{answer.retryTask}</p>}
           <RetryRecorder
             sessionId={sessionId}
             turn={turn}
@@ -451,28 +494,24 @@ function AnswerCard({
             onLock={onLock}
             onHide={() => setHidden(true)}
           />
-          <ul className="answer-checks">
-            {answer.selfCheck.map((check, i) => (
-              <li key={i}>
-                <label>
-                  <input type="checkbox" />
-                  {check}
-                </label>
-              </li>
-            ))}
-          </ul>
+          {(!discussion || hidden) && (
+            <ul className="answer-checks">
+              {answer.selfCheck.map((check, i) => (
+                <li key={i}>
+                  <label>
+                    <input type="checkbox" />
+                    {check}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       {!!turn.retries.length && !locked && (
         <div className="answer-replays">
-          <h4>前后听一听</h4>
-          {turn.recordings.map((a, i) => (
-            <SavedMedia
-              key={a.id}
-              path={`${base(sessionId)}/files/${encodeURIComponent(a.id)}`}
-              label={`回听原回答${turn.recordings.length > 1 ? ` · 片段 ${i + 1}` : ""}`}
-            />
-          ))}
+          <h4>{discussion && !hidden ? "重练录音" : "前后听一听"}</h4>
+          {(!discussion || hidden) && originalAudio}
           {turn.retries.map((retry, i) => (
             <SavedMedia
               key={retry.id}
@@ -553,6 +592,53 @@ export function AnswerPracticePanel({
       if (!controller.signal.aborted) setBusy("");
     }
   }
+  const groups = new Map<string, { turn: AnswerPracticeTurn; index: number }[]>();
+  view?.turns.forEach((turn, index) => {
+    const key =
+      turn.part === 3 ? `discussion:${turn.questionId}` : `turn:${turn.id}`;
+    const item = { turn, index };
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  });
+  function renderTurn(turn: AnswerPracticeTurn, index: number) {
+    const discussion = turn.part === 3;
+    const expanded = selected === turn.id;
+    return (
+      <article key={turn.id} className="review-answer">
+        <button
+          className="answer-question"
+          aria-expanded={expanded}
+          disabled={locked}
+          onClick={() => setSelected(expanded ? "" : turn.id)}
+        >
+          <span>
+            {discussion ? `第 ${index + 1} 轮` : `Part ${turn.part} · ${index + 1}`}
+          </span>
+          {(!discussion || !expanded) && (
+            <strong lang="en">
+              {discussion ? turn.originalAnswer : turn.questionText}
+            </strong>
+          )}
+          {(!discussion || turn.reference) && (
+            <span>{turn.reference ? "已生成" : "待生成"}</span>
+          )}
+          {discussion && <i className="answer-chevron" aria-hidden="true" />}
+        </button>
+        {expanded && (
+          <AnswerCard
+            sessionId={sessionId}
+            turn={turn}
+            busy={!!busy || !view?.ready || !!view.busyTurnIds.length}
+            locked={locked}
+            onGenerate={() => void generate(turn.id)}
+            onSaved={setView}
+            onLock={setLocked}
+          />
+        )}
+      </article>
+    );
+  }
   return (
     <section
       className="feedback-panel answer-practice"
@@ -595,35 +681,32 @@ export function AnswerPracticePanel({
             </p>
           )}
           {open &&
-            view.turns.map((turn, i) => (
-              <article key={turn.id} className="review-answer">
-                <button
-                  className="answer-question"
-                  aria-expanded={selected === turn.id}
-                  disabled={locked}
-                  onClick={() =>
-                    setSelected(selected === turn.id ? "" : turn.id)
-                  }
+            [...groups].map(([key, items]) => {
+              const [{ turn, index }] = items;
+              if (turn.part !== 3) return renderTurn(turn, index);
+              const image = items.find((item) => item.turn.image)?.turn.image;
+              return (
+                <section
+                  className="answer-discussion"
+                  key={key}
+                  aria-label="Part 3 讨论"
                 >
-                  <span>
-                    Part {turn.part} · {i + 1}
-                  </span>
-                  <strong lang="en">{turn.questionText}</strong>
-                  <span>{turn.reference ? "已生成" : "待生成"}</span>
-                </button>
-                {selected === turn.id && (
-                  <AnswerCard
-                    sessionId={sessionId}
-                    turn={turn}
-                    busy={!!busy || !!view.busyTurnIds.length || !view.ready}
-                    locked={locked}
-                    onGenerate={() => void generate(turn.id)}
-                    onSaved={setView}
-                    onLock={setLocked}
-                  />
-                )}
-              </article>
-            ))}
+                  <div className="answer-discussion-header">
+                    <h3>Part 3 讨论</h3>
+                    {image && (
+                      <SavedMedia
+                        key={image.id}
+                        path={`${base(sessionId)}/files/${encodeURIComponent(image.id)}`}
+                        label="查看题图"
+                        hideLabel="收起题图"
+                        image
+                      />
+                    )}
+                  </div>
+                  {items.map(({ turn }, round) => renderTurn(turn, round))}
+                </section>
+              );
+            })}
         </>
       )}
     </section>

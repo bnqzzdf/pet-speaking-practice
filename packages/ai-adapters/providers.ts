@@ -46,6 +46,12 @@ export const feedbackSchema = z
   .strict();
 export const PROMPT_VERSION = "pet-text-1";
 
+function geminiReason(value: unknown): string | undefined {
+  return typeof value === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value)
+    ? value
+    : undefined;
+}
+
 export async function requestJson(
   config: TextConfig,
   instructions: string,
@@ -53,7 +59,7 @@ export async function requestJson(
   schema: z.ZodType,
   fetcher: Fetcher = fetch,
   timeout = 30_000,
-  options: { media?: InlineMedia[]; maxOutputTokens?: number } = {},
+  options: { media?: InlineMedia[]; maxOutputTokens?: number | null } = {},
 ): Promise<unknown> {
   const serialized = JSON.stringify(input);
   if (serialized.length > 40_000)
@@ -63,7 +69,8 @@ export async function requestJson(
     throw new ProviderError("ASSESSMENT_AUDIO_UNSUPPORTED");
   if (media.reduce((sum, file) => sum + file.data.length, 0) > 14_000_000)
     throw new ProviderError("ASSESSMENT_SIZE_LIMIT");
-  const outputTokens = options.maxOutputTokens ?? 1600;
+  // An explicit null lets the provider use its own output limit.
+  const { maxOutputTokens: outputTokens = 1600 } = options;
   const jsonSchema = z.toJSONSchema(schema, { target: "draft-7" });
   delete jsonSchema.$schema;
   const prompt =
@@ -85,7 +92,7 @@ export async function requestJson(
         : {}),
       instructions: prompt,
       input: serialized,
-      max_output_tokens: outputTokens,
+      ...(outputTokens !== null && { max_output_tokens: outputTokens }),
       text: {
         format: {
           type: "json_schema",
@@ -108,7 +115,7 @@ export async function requestJson(
         { role: "user", content: serialized },
       ],
       response_format: { type: "json_object" },
-      max_tokens: outputTokens,
+      ...(outputTokens !== null && { max_tokens: outputTokens }),
       stream: false,
     };
   } else {
@@ -137,7 +144,7 @@ export async function requestJson(
         responseFormat: {
           text: { mimeType: "APPLICATION_JSON", schema: jsonSchema },
         },
-        maxOutputTokens: outputTokens,
+        ...(outputTokens !== null && { maxOutputTokens: outputTokens }),
         ...(config.thinkingLevel && {
           thinkingConfig: { thinkingLevel: config.thinkingLevel.toUpperCase() },
         }),
@@ -180,14 +187,49 @@ export async function requestJson(
         throw new ProviderError("PROVIDER_INCOMPLETE");
       text = c.message?.content ?? "";
     } else {
-      const c = (
-        result.candidates as Array<{
-          finishReason?: string;
-          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
-        }>
-      )?.[0];
-      if (c?.finishReason !== "STOP")
-        throw new ProviderError("PROVIDER_REFUSED_OR_INCOMPLETE");
+      const candidates = Array.isArray(result.candidates)
+        ? (result.candidates as Array<{
+            finishReason?: string;
+            content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+          }>)
+        : [];
+      const c = candidates[0];
+      if (c?.finishReason !== "STOP") {
+        const diagnostics: Record<string, string | number> = {
+          stage: "gemini-generation",
+          model: config.model,
+          thinkingLevel: config.thinkingLevel ?? "default",
+          candidateCount: candidates.length,
+          finishReason: geminiReason(c?.finishReason) ?? "MISSING",
+          ...(outputTokens !== null && { maxOutputTokens: outputTokens }),
+        };
+        const feedback = result.promptFeedback as
+          | { blockReason?: unknown }
+          | undefined;
+        const blockReason = geminiReason(feedback?.blockReason);
+        if (blockReason) diagnostics.promptBlockReason = blockReason;
+        const usage = result.usageMetadata as
+          | Record<string, unknown>
+          | undefined;
+        for (const field of [
+          "promptTokenCount",
+          "candidatesTokenCount",
+          "thoughtsTokenCount",
+        ]) {
+          const count = usage?.[field];
+          if (
+            typeof count === "number" &&
+            Number.isSafeInteger(count) &&
+            count >= 0
+          )
+            diagnostics[field] = count;
+        }
+        throw new ProviderError(
+          "PROVIDER_REFUSED_OR_INCOMPLETE",
+          false,
+          diagnostics,
+        );
+      }
       text =
         c.content?.parts
           ?.filter((x) => !x.thought)
@@ -240,6 +282,7 @@ export async function boundedFetch(
             ? "PROVIDER_RATE_LIMIT"
             : "PROVIDER_HTTP_ERROR",
         response.status === 429 || response.status >= 500,
+        { stage: "provider-http", upstreamStatus: response.status },
       );
     const reader = response.body?.getReader();
     if (!reader) throw new ProviderError("PROVIDER_EMPTY_OUTPUT");

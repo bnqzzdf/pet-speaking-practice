@@ -29,6 +29,104 @@
 .answer-question[aria-expanded="true"] {
   color: var(--green-dark);
 }
+.answer-discussion {
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.answer-discussion-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+}
+.answer-discussion-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.answer-discussion-header .answer-media {
+  display: contents;
+}
+.answer-discussion-header .answer-media > :not(button) {
+  grid-column: 1 / -1;
+}
+.answer-discussion .review-answer {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.answer-discussion .answer-question {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  border-radius: 0;
+}
+.answer-discussion .answer-question:hover:not(:disabled) {
+  background: var(--surface);
+}
+.answer-discussion .answer-question > strong {
+  grid-column: 2;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.answer-discussion .answer-question > span:nth-of-type(2) {
+  grid-column: 3;
+  color: var(--green-dark);
+}
+.answer-chevron {
+  grid-column: 4;
+  width: 8px;
+  height: 8px;
+  margin: 0 3px 4px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+.answer-question[aria-expanded="true"] .answer-chevron {
+  margin: 4px 3px 0;
+  transform: rotate(225deg);
+}
+.answer-discussion .review-answer-grid {
+  margin: 0 0 12px;
+}
+.answer-discussion .answer-original-only {
+  grid-template-columns: minmax(0, 1fr);
+}
+.answer-discussion .review-answer-grid blockquote,
+.answer-discussion .review-answer-grid .answer-media:last-child {
+  margin-bottom: 0;
+}
+.answer-discussion .answer-partner {
+  margin-bottom: 12px;
+  padding-block: 6px;
+}
+.answer-discussion-note {
+  margin: 12px 0;
+}
+.answer-discussion .review-retry {
+  margin-top: 14px;
+}
+.answer-discussion .answer-retry-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.answer-discussion .review-retry > p {
+  margin: 0;
+}
+.answer-discussion .answer-retry-controls {
+  margin: 12px 0 0;
+}
 .answer-media {
   margin: 12px 0;
   display: grid;
@@ -119,5 +217,12 @@
   }
   .answer-question > span:last-child {
     margin-left: auto;
+  }
+  .answer-discussion-header,
+  .answer-discussion .answer-question {
+    padding-inline: 12px;
+  }
+  .answer-discussion .answer-question > strong {
+    order: initial;
   }
 }
